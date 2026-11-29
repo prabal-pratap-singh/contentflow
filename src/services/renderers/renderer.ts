@@ -1,0 +1,127 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import type { ModelStyle } from '../../core/types.js';
+import { ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
+
+export interface SceneActor {
+  name: string;
+  modelPath: string; // local .glb
+  action: string; // idle | walk | wave | talk | jump | ...
+  /** Normalised stage position, x in [-1,1] (left→right), z depth in [0,1]. */
+  position: { x: number; z: number };
+}
+
+export interface SceneSpec {
+  sceneId: string;
+  style: ModelStyle;
+  durationSec: number;
+  fps: number;
+  size: number; // square master edge in px
+  actors: SceneActor[];
+  environment: string;
+  camera: string;
+  onScreenText?: string;
+  /** Full natural-language shot description — used by AI video renderers. */
+  prompt: string;
+  /** Reference stills for AI renderers to keep characters on-model. */
+  referenceImages?: string[];
+}
+
+export interface SceneRenderer {
+  readonly name: string;
+  available(): Promise<boolean>;
+  render(spec: SceneSpec, outPath: string): Promise<void>;
+}
+
+/** Headless Blender + EEVEE. Uses the reusable GLB models directly → consistent characters. */
+export class BlenderRenderer implements SceneRenderer {
+  readonly name = 'blender';
+  constructor(private bin: string) {}
+  available() {
+    return hasBinary(this.bin);
+  }
+  async render(spec: SceneSpec, outPath: string) {
+    await mkdir(dirname(outPath), { recursive: true });
+    const specPath = outPath.replace(/\.mp4$/, '.scene.json');
+    await writeFile(specPath, JSON.stringify({ ...spec, out: resolve(outPath) }, null, 2));
+    await run(this.bin, ['-b', '--factory-startup', '-P', resolve('blender/render_scene.py'), '--', resolve(specPath)], {
+      timeoutMs: 30 * 60_000,
+    });
+  }
+}
+
+/**
+ * Generic hosted text/image-to-video API (Veo, Runway, Kling, Luma…).
+ * Contract assumed: POST {prompt, duration, aspect_ratio, reference_images} → {id};
+ * GET /{id} → {status, video_url}. Adapt to your provider — only this class changes.
+ */
+export class AIVideoRenderer implements SceneRenderer {
+  readonly name = 'ai-video';
+  constructor(private opts: { endpoint: string; apiKey: string }) {}
+  async available() {
+    return !!(this.opts.endpoint && this.opts.apiKey);
+  }
+  async render(spec: SceneSpec, outPath: string) {
+    const headers = { authorization: `Bearer ${this.opts.apiKey}`, 'content-type': 'application/json' };
+    const res = await fetch(this.opts.endpoint, {
+      method: 'POST', headers,
+      body: JSON.stringify({ prompt: spec.prompt, duration: Math.ceil(spec.durationSec), aspect_ratio: '1:1', reference_images: spec.referenceImages ?? [] }),
+    });
+    if (!res.ok) throw new Error(`ai-video submit ${res.status}: ${await res.text()}`);
+    const { id } = (await res.json()) as { id: string };
+    for (let i = 0; i < 180; i++) {
+      await new Promise((r) => setTimeout(r, 5000));
+      const s = (await (await fetch(`${this.opts.endpoint}/${id}`, { headers })).json()) as { status: string; video_url?: string; error?: string };
+      if (s.status === 'failed') throw new Error(`ai-video failed: ${s.error}`);
+      if (s.video_url) {
+        const raw = outPath.replace(/\.mp4$/, '.raw.mp4');
+        await mkdir(dirname(outPath), { recursive: true });
+        await writeFile(raw, Buffer.from(await (await fetch(s.video_url)).arrayBuffer()));
+        // normalise to master size / fps / exact duration
+        await ffmpeg(['-i', raw, '-vf', `scale=${spec.size}:${spec.size}:force_original_aspect_ratio=increase,crop=${spec.size}:${spec.size},fps=${spec.fps},tpad=stop_mode=clone:stop_duration=${spec.durationSec}`, '-t', String(spec.durationSec), '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', outPath]);
+        return;
+      }
+    }
+    throw new Error('ai-video timed out');
+  }
+}
+
+const STYLE_COLORS: Record<ModelStyle, [string, string]> = {
+  roblox: ['0x2b6cff', '0x9ad0ff'],
+  minecraft: ['0x3f7d20', '0x8bc34a'],
+  animal: ['0xc76b1e', '0xffd29a'],
+  human: ['0x5b3c88', '0xe0c3ff'],
+};
+
+/** Offline stand-in: styled title-card per scene so the full pipeline can be exercised without GPUs. */
+export class MockRenderer implements SceneRenderer {
+  readonly name = 'mock';
+  async available() {
+    return true;
+  }
+  async render(spec: SceneSpec, outPath: string) {
+    await mkdir(dirname(outPath), { recursive: true });
+    const [a, b] = STYLE_COLORS[spec.style];
+    const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, '’').replace(/:/g, '\\:').replace(/%/g, '\\%').replace(/,/g, '\\,');
+    const cast = spec.actors.map((x) => `${x.name} (${x.action})`).join('  ·  ') || 'no characters';
+    const lines = [
+      `drawtext=text='${esc(`${spec.style.toUpperCase()} · ${spec.sceneId}`)}':fontcolor=white:fontsize=${spec.size / 18}:x=(w-tw)/2:y=h*0.30`,
+      `drawtext=text='${esc(cast)}':fontcolor=white:fontsize=${spec.size / 34}:x=(w-tw)/2:y=h*0.45`,
+      `drawtext=text='${esc((spec.onScreenText ?? spec.camera).slice(0, 40))}':fontcolor=yellow:fontsize=${spec.size / 26}:x=(w-tw)/2:y=h*0.58`,
+    ];
+    // moving box = "camera motion" so frame-diff / black checks behave like real footage.
+    // overlay (not drawbox) because only overlay re-evaluates x/y per frame with t = time.
+    const box = Math.round(spec.size / 6);
+    const src = [
+      `color=c=${a}:s=${spec.size}x${spec.size}:r=${spec.fps}:d=${spec.durationSec}[bg]`,
+      `color=c=${b}:s=${box}x${box}:r=${spec.fps}:d=${spec.durationSec}[box]`,
+      `[bg][box]overlay=x='(W-w)/2+(W/6)*sin(t)':y='H*0.70':shortest=1`,
+    ].join(';');
+    // Title text needs drawtext (libfreetype); without it the card is colour + moving box only.
+    const vf = (await hasFilter('drawtext')) ? ['-vf', lines.join(',')] : [];
+    await ffmpeg([
+      '-f', 'lavfi', '-i', src,
+      ...vf, '-t', String(spec.durationSec), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', outPath,
+    ]);
+  }
+}

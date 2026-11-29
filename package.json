@@ -1,0 +1,20 @@
+{
+  "name": "contentflow",
+  "version": "0.1.0",
+  "description": "Multi-agent short-form video pipeline: script -> validate -> 3D cast -> render -> audio -> QA -> platform cuts -> publish",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "tsx src/cli.ts",
+    "run:dry": "DRY_RUN=1 tsx src/cli.ts run --topic \"Why octopuses have three hearts\" --style animal --platforms instagram,youtube",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

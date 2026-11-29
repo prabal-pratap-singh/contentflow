@@ -1,0 +1,133 @@
+import { join } from 'node:path';
+import { NonRetryableError, type Agent, type AgentContext } from '../core/agent.js';
+import type { CastingPlan, ContentBrief, RenderedScene, Scene, Script, VideoArtifact } from '../core/types.js';
+import { concatVideos, probe, type ProbeInfo } from '../services/ffmpeg.js';
+import type { SceneActor, SceneRenderer, SceneSpec } from '../services/renderers/renderer.js';
+
+interface Input {
+  brief: ContentBrief;
+  script: Script;
+  previous?: VideoArtifact;
+  /** Chosen by the Model Director in the CASTING step; kept on re-renders so characters stay consistent. */
+  casting: CastingPlan;
+  /** From QA: only re-render these scenes, keep the rest. */
+  rerenderScenes?: string[];
+}
+
+interface Output {
+  video: VideoArtifact;
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const idx = i++;
+      out[idx] = await fn(items[idx]);
+    }
+  }));
+  return out;
+}
+
+/**
+ * Turns an approved script into a silent square master video.
+ * Uses the cast chosen in the CASTING step, then renders
+ * each scene with the best available renderer, falling back down the chain.
+ */
+export class VideoGeneratorAgent implements Agent<Input, Output> {
+  readonly name = 'video-generator';
+  readonly description = 'Renders every scene in 3D using models from the Model Director and stitches the master video.';
+
+  constructor(private renderers: SceneRenderer[]) {}
+
+  async run(input: Input, ctx: AgentContext): Promise<Output> {
+    const { script, casting } = input;
+
+    const cacheDir = join(ctx.config.dataDir, 'model-cache');
+    const modelPaths = new Map<string, string>();
+    for (const c of casting.cast) {
+      const asset = await ctx.models.get(c.assetId);
+      if (!asset) throw new NonRetryableError(`model ${c.assetId} missing from library`);
+      modelPaths.set(c.character, await ctx.models.localPath(asset, cacheDir));
+    }
+
+    const renderers = await this.availableRenderers(ctx);
+    ctx.log(`renderers: ${renderers.map((r) => r.name).join(' → ')}`);
+
+    const { fps, masterSize } = ctx.config.render;
+    const redo = new Set(input.rerenderScenes ?? []);
+    const prev = new Map((input.previous?.scenes ?? []).map((s) => [s.sceneId, s]));
+
+    const scenes = await mapLimit(script.scenes, 2, async (scene): Promise<RenderedScene> => {
+      const kept = prev.get(scene.id);
+      if (kept && !redo.has(scene.id) && input.rerenderScenes) return kept;
+      const spec = this.sceneSpec(scene, script, casting, modelPaths, fps, masterSize);
+      const out = join(ctx.workdir, 'scenes', `${scene.id}.${Date.now().toString(36)}.mp4`);
+      let lastErr: unknown;
+      // On QA re-render, skip the renderer that produced the bad take if there's an alternative.
+      const chain = kept && renderers.length > 1 ? [...renderers.filter((r) => r.name !== kept.renderer), ...renderers.filter((r) => r.name === kept.renderer)] : renderers;
+      for (const r of chain) {
+        try {
+          await r.render(spec, out);
+        } catch (e) {
+          lastErr = e;
+          ctx.log(`${scene.id}: ${r.name} failed, trying next`, { error: String(e).slice(0, 300) });
+          continue;
+        }
+        // Probing is not part of rendering: a broken output file falls back to the next
+        // renderer, but a missing ffprobe (NonRetryableError) stops the job at once.
+        let info: ProbeInfo;
+        try {
+          info = await probe(out);
+        } catch (e) {
+          if (e instanceof NonRetryableError) throw e;
+          lastErr = e;
+          ctx.log(`${scene.id}: ${r.name} output is unreadable, trying next`, { error: String(e).slice(0, 300) });
+          continue;
+        }
+        ctx.log(`${scene.id} rendered`, { renderer: r.name, seconds: info.durationSec.toFixed(2) });
+        return { sceneId: scene.id, path: out, durationSec: info.durationSec, renderer: r.name };
+      }
+      throw new Error(`all renderers failed for ${scene.id}: ${lastErr}`);
+    });
+
+    const master = join(ctx.workdir, 'master_silent.mp4');
+    await concatVideos(scenes.map((s) => s.path), master, join(ctx.workdir, 'concat.txt'));
+    const info = await probe(master);
+    return {
+      video: { path: master, width: info.width, height: info.height, fps, durationSec: info.durationSec, scenes },
+    };
+  }
+
+  private async availableRenderers(ctx: AgentContext) {
+    const ok: SceneRenderer[] = [];
+    for (const r of this.renderers) {
+      if (r.name === 'mock' && !ctx.config.dryRun) continue;
+      if (await r.available()) ok.push(r);
+    }
+    const pref = ctx.config.render.preferred;
+    ok.sort((a, b) => (a.name === pref ? -1 : b.name === pref ? 1 : 0));
+    if (!ok.length) throw new NonRetryableError('no renderer available: install Blender (BLENDER_BIN) or configure AI_VIDEO_*');
+    return ok;
+  }
+
+  private sceneSpec(scene: Scene, script: Script, casting: CastingPlan, models: Map<string, string>, fps: number, size: number): SceneSpec {
+    const n = scene.characters.length;
+    // Keep actors inside the centre 9:16 band (|x| ≤ 0.5) so platform crops never cut them.
+    const actors: SceneActor[] = scene.characters.map((name, i) => ({
+      name,
+      modelPath: models.get(name)!,
+      action: scene.actions?.[name] ?? 'idle',
+      position: { x: n === 1 ? 0 : -0.35 + (0.7 * i) / (n - 1), z: 0.5 },
+    }));
+    const who = scene.characters
+      .map((c) => `${c} (${script.characters.find((x) => x.name === c)?.description ?? c}) doing "${scene.actions?.[c] ?? 'idle'}"`)
+      .join(', ');
+    return {
+      sceneId: scene.id, style: casting.style, durationSec: scene.durationSec, fps, size, actors,
+      environment: casting.environment.description, camera: scene.camera ?? 'static', onScreenText: scene.onScreenText,
+      prompt: `${casting.style}-style 3D animation. ${scene.visual}. Characters: ${who}. Setting: ${casting.environment.description}. Camera: ${scene.camera ?? 'static'}. Keep subjects centred. No text, no logos.`,
+    };
+  }
+}

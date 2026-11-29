@@ -1,0 +1,81 @@
+# ContentFlow
+
+A multi-agent pipeline that turns a topic into published Instagram Reels and YouTube Shorts:
+it writes the script, validates it, casts 3D models, renders the video, adds audio, runs QA,
+cuts platform-specific parts and publishes them.
+
+```
+topic → Script Writer ⇄ Content Validator → Model Director (3D library on S3) → Video Generator
+      → Audio Generator → Video QA ⇄ (re-render / redo audio) → IG Packager ∥ YT Packager
+      → Harness final review → [human approve] → publish
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the state machine and agent contracts.
+
+## Quick start (offline, no keys)
+
+```bash
+npm install
+npm run run:dry
+# or
+DRY_RUN=1 npx tsx src/cli.ts run --topic "Why octopuses have three hearts" --style animal --duration 100
+```
+
+The dry run uses a mock LLM, mock renderer (styled title cards), mock TTS and mock
+publishers. It still runs the real harness, ffmpeg editing, QA, captions, splitting and
+cropping, so you get real 1080×1920 MP4 parts in `data/work/<jobId>/`. The mock script's
+first draft contains engagement bait on purpose, so you can see the validator reject it and
+the writer fix it.
+
+Requires Node 20+ and ffmpeg/ffprobe (with libass) on PATH.
+
+## Going live
+
+1. `cp .env.example .env` and fill in:
+   - `LLM_PROVIDER`: the agents' LLM, one of `anthropic` (set `ANTHROPIC_API_KEY`),
+     `gemini` (set `GEMINI_API_KEY` from Google AI Studio) or `ollama` (set `OLLAMA_MODEL`)
+   - `STORAGE_DRIVER=s3` plus bucket credentials: model library and Instagram upload URLs
+   - `BLENDER_BIN`: Blender 4.x for procedural characters and scene rendering
+   - `ELEVENLABS_*`: voiceover
+   - `IG_*` and `YT_*`: publishing credentials
+2. Optionally set `AI_VIDEO_*` (hosted video model fallback) and `TEXT_TO_3D_*` (detailed
+   animal/human models). Both adapters use a generic submit → poll contract, so adjust the
+   field names in `renderer.ts` / `modelGenerators.ts` to match your provider.
+3. Add licensed music to `assets/music/`.
+4. Run a job. It stops at `AWAITING_APPROVAL`, so review the parts in `data/work/<jobId>/`, then
+   run `approve <jobId>` to publish. Set `AUTO_PUBLISH=1` once you trust it.
+
+## CLI
+
+```
+run --topic "..." [--style roblox|minecraft|animal|human] [--duration 45] [--platforms instagram,youtube]
+status <jobId>    list <jobs>    approve <jobId>    retry <jobId>    resume <jobId>    models [style]
+```
+
+## Layout
+
+```
+src/
+  core/        harness (state machine), agent contract, job store, queue, types
+  agents/      scriptWriter, contentValidator, modelDirector, videoGenerator,
+               audioGenerator, videoQA, platformPackager (instagram + youtube)
+  services/    assetStore (S3 SigV4 / local), modelLibrary, modelGenerators,
+               renderers (blender / ai-video / mock), tts, ffmpeg, publishers
+  policies/    platform specs + content policy (edit these, not the agents)
+  llm/         Anthropic client + offline mock
+blender/       make_character.py (procedural rigged characters), render_scene.py
+```
+
+## Notes and caveats
+
+- **Original characters only.** "Roblox-style" and "Minecraft-style" here mean the blocky
+  art style. Using the games' actual characters or branding risks copyright strikes, and
+  the validator blocks it.
+- **AI disclosure.** Both platforms require labelling realistic synthetic media. Captions
+  include a disclosure line, and the YouTube upload sets `containsSyntheticMedia`.
+- **Platform limits** in `src/policies/platformGuidelines.ts` are conservative defaults.
+  Re-check them against current Instagram/YouTube docs before going live.
+- **YouTube API projects** that haven't passed Google's audit can only upload as private.
+  **Instagram** needs a Business/Creator account with `instagram_content_publish`.
+- The Blender scripts target 4.x and have not been run in CI. Expect to tune them on your
+  machine (camera framing, lighting, the EEVEE engine name).
