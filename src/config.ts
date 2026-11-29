@@ -21,7 +21,7 @@ const num = (k: string, d: number) => (process.env[k] ? Number(process.env[k]) :
 const bool = (k: string, d = false) => (process.env[k] ? ['1', 'true', 'yes'].includes(process.env[k]!.toLowerCase()) : d);
 
 /** Which LLM the agents use. */
-const LLM_PROVIDERS = ['anthropic', 'gemini', 'ollama'] as const;
+const LLM_PROVIDERS = ['anthropic', 'gemini', 'ollama', 'snapmint'] as const;
 export type LlmProvider = (typeof LLM_PROVIDERS)[number];
 
 const llmProvider = env('LLM_PROVIDER', 'anthropic') as LlmProvider;
@@ -45,6 +45,7 @@ if (!REASONING_SETTINGS.includes(reasoningEffort)) {
 function llmIsReady(provider: LlmProvider) {
   if (provider === 'anthropic') return env('ANTHROPIC_API_KEY') !== '';
   if (provider === 'gemini') return env('GEMINI_API_KEY') !== '';
+  if (provider === 'snapmint') return env('SNAPMINT_API_KEY') !== '';
   return true;
 }
 
@@ -73,6 +74,12 @@ export const config = {
       /** No default: it must be a model you have pulled (see `ollama list`). */
       model: env('OLLAMA_MODEL'),
       fastModel: env('OLLAMA_FAST_MODEL') || env('OLLAMA_MODEL'),
+    },
+    snapmint: {
+      url: env('SNAPMINT_URL', 'https://ai.snapmint.com/v1'),
+      apiKey: env('SNAPMINT_API_KEY'),
+      model: env('SNAPMINT_MODEL', 'claude-sonnet-5'),
+      fastModel: env('SNAPMINT_FAST_MODEL') || env('SNAPMINT_MODEL', 'claude-sonnet-5'),
     },
   },
 

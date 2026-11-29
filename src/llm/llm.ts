@@ -178,6 +178,64 @@ export class OpenAICompatibleLLM implements LLM {
   }
 }
 
+/**
+ * Snapmint AI gateway. Speaks the Anthropic Messages format (`POST <baseUrl>/messages`)
+ * and authenticates with `Authorization: Bearer <key>`.
+ */
+export class SnapmintLLMLite implements LLM {
+  constructor(
+    private opts: {
+      /** Ends before `/messages`, e.g. "https://ai.snapmint.com/v1". */
+      baseUrl: string;
+      apiKey: string;
+      model: string;
+      fastModel: string;
+    },
+  ) {}
+
+  private async complete(system: string, messages: Message[], req: JsonRequest<unknown>) {
+    const { baseUrl, apiKey, model, fastModel } = this.opts;
+    const url = `${baseUrl.replace(/\/+$/, '')}/messages`;
+
+    const headers = {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      authorization: `Bearer ${apiKey}`,
+    };
+    const body = {
+      model: req.fast ? fastModel : model,
+      max_tokens: req.maxTokens ?? 4000,
+      system,
+      messages,
+    };
+    logRequestBody('Snapmint', req.task, body);
+
+    let res: Response;
+    try {
+      // Give up on a request that hangs, so the harness can retry it instead of waiting forever.
+      const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
+    } catch (e) {
+      if (e instanceof Error && e.name === 'TimeoutError') {
+        throw new Error(`Snapmint: no reply from ${url} after ${REQUEST_TIMEOUT_MS / 1000}s`);
+      }
+      throw new Error(`Snapmint: could not reach ${url} (${e}). Check SNAPMINT_URL and your network or VPN.`);
+    }
+    if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
+      // Bad key, bad request or unknown model: retrying will not help.
+      throw new NonRetryableError(`Snapmint API ${res.status}: ${await res.text()}`);
+    }
+    if (!res.ok) throw new Error(`Snapmint API ${res.status}: ${await res.text()}`); // 429/5xx → harness retries
+
+    const data = (await res.json()) as { content?: { type: string; text?: string }[] };
+    return (data.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+  }
+
+  async json<T>(req: JsonRequest<T>): Promise<T> {
+    return askForJson(req, (system, messages, request) => this.complete(system, messages, request));
+  }
+}
+
 /** Offline LLM for dry runs and tests: returns each agent's own mock payload. */
 export class MockLLM implements LLM {
   async json<T>(req: JsonRequest<T>): Promise<T> {

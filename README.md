@@ -33,7 +33,8 @@ Requires Node 20+ and ffmpeg/ffprobe (with libass) on PATH.
 
 1. `cp .env.example .env` and fill in:
    - `LLM_PROVIDER`: the agents' LLM, one of `anthropic` (set `ANTHROPIC_API_KEY`),
-     `gemini` (set `GEMINI_API_KEY` from Google AI Studio) or `ollama` (set `OLLAMA_MODEL`)
+     `gemini` (set `GEMINI_API_KEY` from Google AI Studio), `ollama` (set `OLLAMA_MODEL`)
+     or `snapmint` (set `SNAPMINT_API_KEY`; calls `https://ai.snapmint.com/v1/messages`)
    - `STORAGE_DRIVER=s3` plus bucket credentials: model library and Instagram upload URLs
    - `BLENDER_BIN`: Blender 4.x for procedural characters and scene rendering
    - `ELEVENLABS_*`: voiceover
