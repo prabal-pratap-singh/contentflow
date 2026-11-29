@@ -1,9 +1,9 @@
-import { existsSync, readdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Agent, AgentContext } from '../core/agent.js';
 import type { AudioArtifact, Caption, ContentBrief, FinalVideo, Script, VideoArtifact } from '../core/types.js';
 import { ffmpeg, probe, srtTime } from '../services/ffmpeg.js';
+import { pickTrack } from '../services/musicLibrary.js';
 import type { TTS } from '../services/tts/tts.js';
 
 interface Input {
@@ -65,7 +65,7 @@ export class AudioGeneratorAgent implements Agent<Input, { audio: AudioArtifact;
     await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', voiceover]);
 
     // music bed with sidechain ducking under the voice
-    const music = this.pickMusic(ctx.config.tts.musicDir);
+    const music = this.pickMusic(script, ctx);
     const mix = join(dir, 'mix.wav');
     if (music) {
       await ffmpeg([
@@ -87,15 +87,22 @@ export class AudioGeneratorAgent implements Agent<Input, { audio: AudioArtifact;
     ctx.log('final master muxed', { seconds: info.durationSec.toFixed(2), music: music ?? 'none' });
 
     return {
-      audio: { voiceoverPath: voiceover, mixPath: mix, durationSec: cursor, captions },
+      audio: { voiceoverPath: voiceover, mixPath: mix, durationSec: cursor, captions, musicPath: music },
       final: { path: finalPath, durationSec: info.durationSec, captionsPath: srt },
     };
   }
 
-  private pickMusic(dir: string) {
-    if (!existsSync(dir)) return undefined;
-    // Only use tracks you own or that are licensed for social use.
-    const tracks = readdirSync(dir).filter((f) => /\.(mp3|wav|m4a|ogg)$/i.test(f));
-    return tracks.length ? join(dir, tracks[Math.floor(Math.random() * tracks.length)]) : undefined;
+  /** Picks a track from the genre/mood the script-writer chose (see services/musicLibrary.ts). */
+  private pickMusic(script: Script, ctx: AgentContext): string | undefined {
+    const choice = script.music;
+    const wanted = choice ? `${choice.genre}/${choice.mood}` : 'no genre/mood chosen';
+    const track = pickTrack(ctx.config.tts.musicDir, choice);
+    if (!track) {
+      ctx.log(`no music for ${wanted}: video gets voice only`);
+      return undefined;
+    }
+    if (track.match === 'same-mood') ctx.log(`no track in ${wanted}: using another genre with the same mood`);
+    ctx.log('music picked', { wanted, match: track.match, track: track.path });
+    return track.path;
   }
 }

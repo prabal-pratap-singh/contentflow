@@ -46,6 +46,8 @@ export interface Script {
   cta: string;
   hashtags: string[];
   description: string;
+  /** Background music folder, chosen to fit the content: assets/music/<genre>/<mood>/. Missing on older scripts. */
+  music?: { genre: string; mood: string };
 }
 
 // ---------- Validation ----------
@@ -116,6 +118,8 @@ export interface AudioArtifact {
   mixPath: string;
   durationSec: number;
   captions: Caption[];
+  /** Background track that was mixed in, if any. */
+  musicPath?: string;
 }
 
 export interface FinalVideo {

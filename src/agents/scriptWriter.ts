@@ -1,6 +1,7 @@
 import type { Agent, AgentContext } from '../core/agent.js';
 import type { ContentBrief, Script } from '../core/types.js';
 import { CONTENT_POLICY } from '../policies/platformGuidelines.js';
+import { listMusicChoices, type GenreMoods } from '../services/musicLibrary.js';
 
 interface Input {
   brief: ContentBrief;
@@ -22,7 +23,9 @@ Rules:
 - CTA must be a natural invitation (follow / watch next part) — no engagement bait.
 - Avoid everything in this list: ${CONTENT_POLICY.blockCategories.join('; ')}.`;
 
-const SCHEMA = `{
+/** The JSON shape we ask for. `music` is only asked for when there are music folders to choose from. */
+function schema(withMusic: boolean) {
+  return `{
   "title": string,
   "hook": string,
   "characters": [{ "name": string, "description": string, "kind": string }],
@@ -31,8 +34,18 @@ const SCHEMA = `{
                "camera": "static"|"push-in"|"orbit"|"pan-left"|"pan-right", "onScreenText": string }],
   "cta": string,
   "hashtags": string[],      // without '#'
-  "description": string
+  "description": string${withMusic ? ',\n  "music": { "genre": string, "mood": string }' : ''}
 }`;
+}
+
+/** Tells the model which music folders exist, e.g. "- children: bright, calm, happy". */
+function musicInstructions(choices: GenreMoods[]) {
+  return [
+    `\nBackground music: pick ONE genre and ONE mood that fit the topic, tone and audience.`,
+    `Use only these (genre: moods):`,
+    ...choices.map((c) => `- ${c.genre}: ${c.moods.join(', ')}`),
+  ].join('\n');
+}
 
 export class ScriptWriterAgent implements Agent<Input, Script> {
   readonly name = 'script-writer';
@@ -40,6 +53,9 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
 
   async run({ brief, previous, feedback }: Input, ctx: AgentContext): Promise<Script> {
     const version = (previous?.version ?? 0) + 1;
+    // The music folders are read on every run, so a new genre or mood folder is picked up automatically.
+    const musicChoices = listMusicChoices(ctx.config.tts.musicDir);
+    const withMusic = musicChoices.length > 0;
     const prompt = [
       `Topic: ${brief.topic}`,
       `Audience: ${brief.audience ?? 'general, 13+'}`,
@@ -48,7 +64,8 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       `Target total duration: ${brief.targetDurationSec}s (±15%)`,
       brief.styleHint ? `Preferred visual style: ${brief.styleHint}` : '',
       previous && feedback ? `\nThe previous draft was REJECTED by content review.\nPrevious draft:\n${JSON.stringify(previous)}\n\nReviewer feedback (fix ALL of it):\n${feedback}` : '',
-      `\nReturn JSON matching:\n${SCHEMA}`,
+      withMusic ? musicInstructions(musicChoices) : '',
+      `\nReturn JSON matching:\n${schema(withMusic)}`,
     ].filter(Boolean).join('\n');
 
     const draft = await ctx.llm.json<Omit<Script, 'version'>>({
@@ -57,11 +74,15 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       prompt,
       maxTokens: 4000,
       reasoning: 'medium',
-      validate: (s) => validateScript(s, brief),
-      mock: () => mockScript(brief, version),
+      validate: (s) => validateScript(s, brief) ?? validateMusic(s, musicChoices),
+      mock: () => mockScript(brief, version, musicChoices),
     });
     const script: Script = { ...draft, version };
-    ctx.log(`script v${version} written`, { scenes: script.scenes.length, seconds: totalDuration(script) });
+    ctx.log(`script v${version} written`, {
+      scenes: script.scenes.length,
+      seconds: totalDuration(script),
+      music: script.music ? `${script.music.genre}/${script.music.mood}` : 'none',
+    });
     return script;
   }
 }
@@ -86,10 +107,21 @@ function validateScript(s: Omit<Script, 'version'>, brief: ContentBrief): string
   return undefined;
 }
 
+/** The chosen genre and mood must be real folder names. Returning a message asks the model to fix it. */
+function validateMusic(s: Omit<Script, 'version'>, choices: GenreMoods[]): string | undefined {
+  if (!choices.length) return undefined; // no music folders, nothing to choose
+  const genres = choices.map((c) => c.genre);
+  const moods = [...new Set(choices.flatMap((c) => c.moods))];
+  if (!s.music) return `music is missing: add "music": { "genre": one of ${genres.join(', ')}, "mood": one of ${moods.join(', ')} }`;
+  if (!genres.includes(s.music.genre)) return `music.genre "${s.music.genre}" is not one of: ${genres.join(', ')}`;
+  if (!moods.includes(s.music.mood)) return `music.mood "${s.music.mood}" is not one of: ${moods.join(', ')}`;
+  return undefined;
+}
+
 // --------------------------------------------------------------------------
 // Dry-run content. v1 deliberately contains engagement bait so you can watch the
 // validator reject it and the writer fix it on v2.
-function mockScript(brief: ContentBrief, version: number): Omit<Script, 'version'> {
+function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoods[]): Omit<Script, 'version'> {
   const t = brief.topic;
   const hero = brief.styleHint === 'animal' ? { name: 'Ollie', kind: 'octopus', description: 'a curious orange octopus with big friendly eyes' }
     : brief.styleHint === 'human' ? { name: 'Maya', kind: 'teen-girl', description: 'an energetic science-club student with a yellow hoodie' }
@@ -124,5 +156,14 @@ function mockScript(brief: ContentBrief, version: number): Omit<Script, 'version
     cta: version === 1 ? 'Comment "MORE" to get part 2!' : 'Follow so you catch part 2.',
     hashtags: ['science', 'didyouknow', 'learnsomething', 'animation', '3danimation', 'facts'],
     description: `A quick animated explainer: ${t}.`,
+    music: mockMusic(musicChoices),
   };
+}
+
+/** Dry run: prefer children/happy (fits the upbeat mock script), otherwise the first folder there is. */
+function mockMusic(choices: GenreMoods[]): Script['music'] {
+  if (!choices.length) return undefined;
+  const children = choices.find((c) => c.genre === 'children' && c.moods.includes('happy'));
+  if (children) return { genre: 'children', mood: 'happy' };
+  return { genre: choices[0].genre, mood: choices[0].moods[0] };
 }
