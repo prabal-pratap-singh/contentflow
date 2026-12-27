@@ -104,6 +104,8 @@ export const config = {
     fps: num('RENDER_FPS', 30),
     /** Square master so both 9:16 and 16:9 can be cropped without re-rendering. */
     masterSize: num('RENDER_MASTER_SIZE', 1920),
+    /** Target render time for one ~45 s video, in minutes. The smoke test (`npm run blender:smoke -- --timing`) checks against it. */
+    budgetMinutes: num('RENDER_BUDGET_MINUTES', 30),
     aiVideo: { endpoint: env('AI_VIDEO_ENDPOINT'), apiKey: env('AI_VIDEO_API_KEY') },
     textTo3d: { endpoint: env('TEXT_TO_3D_ENDPOINT'), apiKey: env('TEXT_TO_3D_API_KEY') },
   },

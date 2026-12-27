@@ -137,7 +137,7 @@ Return {"parts":[{"title":string,"caption":string,"hashtags":string[]}]} with ex
     const chain = [`scale=${H}:${H}`, `crop=${W}:${H}`];
     // libass MarginV is in script units (PlayResY 288 by default) → convert from px
     const marginV = Math.round((safeBottom / H) * 288);
-    if (text.subtitles) chain.push(`subtitles='${filterPath(srt)}':force_style='Fontname=DejaVu Sans,Bold=1,Fontsize=16,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=${marginV}'`);
+    if (text.subtitles) chain.push(`subtitles='${filterPath(srt)}':force_style='Fontname=DejaVu Sans,Bold=0,Fontsize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=${marginV}'`);
     if (total > 1 && text.drawtext) {
       chain.push(`drawtext=text='Part ${index}/${total}':fontcolor=white:fontsize=56:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-tw)/2:y=${safeTop}`);
     }

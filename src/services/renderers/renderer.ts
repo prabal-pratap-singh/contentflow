@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { ModelStyle } from '../../core/types.js';
+import type { SceneSetting, TimeOfDay } from '../../policies/sceneSettings.js';
 import { ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
 
 export interface SceneActor {
@@ -19,6 +20,11 @@ export interface SceneSpec {
   size: number; // square master edge in px
   actors: SceneActor[];
   environment: string;
+  /** Which Blender set to build (src/policies/sceneSettings.ts). Missing → meadow. */
+  setting?: SceneSetting;
+  timeOfDay?: TimeOfDay;
+  /** EEVEE samples per frame (quality vs time). Missing → 32. */
+  samples?: number;
   camera: string;
   onScreenText?: string;
   /** Full natural-language shot description — used by AI video renderers. */

@@ -78,5 +78,8 @@ blender/       make_character.py (procedural rigged characters), render_scene.py
   Re-check them against current Instagram/YouTube docs before going live.
 - **YouTube API projects** that haven't passed Google's audit can only upload as private.
   **Instagram** needs a Business/Creator account with `instagram_content_publish`.
-- The Blender scripts target 4.x and have not been run in CI. Expect to tune them on your
+- The Blender scripts target 4.x (tested on 4.5). After changing them, run `npm run blender:smoke` to render
+  every set into a contact sheet, and `npm run blender:smoke -- --timing` to check the render-time budget.
+  Sets live in `blender/sets.py`; their names and descriptions in `src/policies/sceneSettings.ts`.
+- The Blender scripts have not been run in CI. Expect to tune them on your
   machine (camera framing, lighting, the EEVEE engine name).

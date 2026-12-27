@@ -3,6 +3,7 @@ import { NonRetryableError, type Agent, type AgentContext } from '../core/agent.
 import type { CastingPlan, ContentBrief, RenderedScene, Scene, Script, VideoArtifact } from '../core/types.js';
 import { concatVideos, probe, type ProbeInfo } from '../services/ffmpeg.js';
 import type { SceneActor, SceneRenderer, SceneSpec } from '../services/renderers/renderer.js';
+import { SCENE_SETTINGS } from '../policies/sceneSettings.js';
 
 interface Input {
   brief: ContentBrief;
@@ -124,10 +125,14 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
     const who = scene.characters
       .map((c) => `${c} (${script.characters.find((x) => x.name === c)?.description ?? c}) doing "${scene.actions?.[c] ?? 'idle'}"`)
       .join(', ');
+    const setting = scene.setting ?? 'meadow';
+    const timeOfDay = scene.timeOfDay ?? 'day';
+    const where = `${SCENE_SETTINGS[setting] ?? setting} (${timeOfDay}); ${casting.environment.description}`;
     return {
       sceneId: scene.id, style: casting.style, durationSec: scene.durationSec, fps, size, actors,
-      environment: casting.environment.description, camera: scene.camera ?? 'static', onScreenText: scene.onScreenText,
-      prompt: `${casting.style}-style 3D animation. ${scene.visual}. Characters: ${who}. Setting: ${casting.environment.description}. Camera: ${scene.camera ?? 'static'}. Keep subjects centred. No text, no logos.`,
+      environment: casting.environment.description, setting, timeOfDay,
+      camera: scene.camera ?? 'static', onScreenText: scene.onScreenText,
+      prompt: `${casting.style}-style 3D animation. ${scene.visual}. Characters: ${who}. Setting: ${where}. Camera: ${scene.camera ?? 'static'}. Keep subjects centred. No text, no logos.`,
     };
   }
 }

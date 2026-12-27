@@ -1,6 +1,8 @@
 // Shared domain types. Every agent consumes/produces these, and the harness
 // persists them on the Job so any stage can be resumed after a crash.
 
+import type { SceneSetting, TimeOfDay } from '../policies/sceneSettings.js';
+
 export type Platform = 'instagram' | 'youtube';
 export type ModelStyle = 'roblox' | 'minecraft' | 'animal' | 'human';
 
@@ -28,6 +30,9 @@ export interface Scene {
   actions?: Record<string, string>;
   camera?: 'static' | 'push-in' | 'orbit' | 'pan-left' | 'pan-right';
   onScreenText?: string;
+  /** Which Blender set the scene happens in (src/policies/sceneSettings.ts). Missing on older scripts → meadow. */
+  setting?: SceneSetting;
+  timeOfDay?: TimeOfDay;
 }
 
 export interface CharacterSpec {

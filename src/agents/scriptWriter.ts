@@ -1,6 +1,7 @@
 import type { Agent, AgentContext } from '../core/agent.js';
 import type { ContentBrief, Script } from '../core/types.js';
 import { CONTENT_POLICY } from '../policies/platformGuidelines.js';
+import { SCENE_SETTINGS, SETTING_NAMES, TIMES_OF_DAY } from '../policies/sceneSettings.js';
 import { listMusicChoices, type GenreMoods } from '../services/musicLibrary.js';
 
 interface Input {
@@ -20,6 +21,8 @@ Rules:
 - Every visual must be achievable with a few 3D characters, a simple environment and basic actions
   (idle, walk, run, wave, talk, jump, point, dance, sit, look-around).
 - Facts must be accurate; soften anything uncertain ("scientists think…").
+- Every scene happens in ONE setting from the list below; pick the one that matches where it takes place
+  (e.g. anything in water → underwater or riverbank). Change setting between scenes only when the story moves.
 - CTA must be a natural invitation (follow / watch next part) — no engagement bait.
 - Avoid everything in this list: ${CONTENT_POLICY.blockCategories.join('; ')}.`;
 
@@ -31,12 +34,20 @@ function schema(withMusic: boolean) {
   "characters": [{ "name": string, "description": string, "kind": string }],
   "scenes": [{ "id": "s1", "durationSec": number, "narration": string, "visual": string,
                "characters": string[], "actions": { "<character name>": "<action>" },
-               "camera": "static"|"push-in"|"orbit"|"pan-left"|"pan-right", "onScreenText": string }],
+               "camera": "static"|"push-in"|"orbit"|"pan-left"|"pan-right", "onScreenText": string,
+               "setting": string, "timeOfDay": "day"|"sunset"|"night" }],
   "cta": string,
   "hashtags": string[],      // without '#'
   "description": string${withMusic ? ',\n  "music": { "genre": string, "mood": string }' : ''}
 }`;
 }
+
+/** The sets the renderer can build, with what each is for. */
+const SETTINGS_LIST = [
+  `\nSettings (scene.setting must be one of these names):`,
+  ...Object.entries(SCENE_SETTINGS).map(([name, about]) => `- ${name}: ${about}`),
+  `timeOfDay changes the light outdoors (day, sunset, night); underwater, cave and space have their own light.`,
+].join('\n');
 
 /** Tells the model which music folders exist, e.g. "- children: bright, calm, happy". */
 function musicInstructions(choices: GenreMoods[]) {
@@ -64,6 +75,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       `Target total duration: ${brief.targetDurationSec}s (±15%)`,
       brief.styleHint ? `Preferred visual style: ${brief.styleHint}` : '',
       previous && feedback ? `\nThe previous draft was REJECTED by content review.\nPrevious draft:\n${JSON.stringify(previous)}\n\nReviewer feedback (fix ALL of it):\n${feedback}` : '',
+      SETTINGS_LIST,
       withMusic ? musicInstructions(musicChoices) : '',
       `\nReturn JSON matching:\n${schema(withMusic)}`,
     ].filter(Boolean).join('\n');
@@ -97,6 +109,8 @@ function validateScript(s: Omit<Script, 'version'>, brief: ContentBrief): string
     if (!(sc.durationSec >= 2 && sc.durationSec <= 12)) return `${sc.id}: durationSec must be 2–12`;
     const unknown = sc.characters.filter((c) => !names.has(c));
     if (unknown.length) return `${sc.id}: unknown characters ${unknown.join(', ')}`;
+    if (!SETTING_NAMES.includes(sc.setting!)) return `${sc.id}: setting "${sc.setting}" is not one of: ${SETTING_NAMES.join(', ')}`;
+    if (!TIMES_OF_DAY.includes(sc.timeOfDay!)) return `${sc.id}: timeOfDay "${sc.timeOfDay}" must be one of: ${TIMES_OF_DAY.join(', ')}`;
     const wps = sc.narration.split(/\s+/).length / sc.durationSec;
     if (wps < 1.6 || wps > 3.4) return `${sc.id}: narration pace ${wps.toFixed(1)} words/s — keep it between 1.6 and 3.4 (adjust durationSec or the line)`;
   }
@@ -127,6 +141,8 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
     : brief.styleHint === 'human' ? { name: 'Maya', kind: 'teen-girl', description: 'an energetic science-club student with a yellow hoodie' }
     : { name: 'Bix', kind: 'blocky-kid', description: 'a cheerful blocky kid with a red cap and backpack' };
   const sidekick = { name: 'Professor Pip', kind: 'owl', description: 'a tiny wise owl wearing round glasses' };
+  // the octopus story goes underwater, the others stay where their characters live
+  const home = brief.styleHint === 'animal' ? 'underwater' : brief.styleHint === 'human' ? 'indoor-room' : 'meadow';
   const beats = [
     { narration: `Wait — did you know this about ${t.toLowerCase()}? Most people get it wrong.`, visual: `${hero.name} freezes mid-step and stares at camera`, act: 'look-around', cam: 'push-in', text: 'Wait… what?' },
     { narration: `${sidekick.name} explains the first big reason, and it is stranger than you think.`, visual: `${sidekick.name} lands on a branch and points at a floating diagram`, act: 'point', cam: 'orbit', text: 'Reason #1' },
@@ -146,6 +162,7 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
       id: `s${i + 1}`, durationSec, narration: b.narration, visual: b.visual, characters: chars,
       actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? b.act : 'talk'])),
       camera: b.cam as 'static', onScreenText: b.text,
+      setting: i === 3 ? 'beach' : home, timeOfDay: i === 4 ? 'sunset' : 'day',
     });
   }
   return {

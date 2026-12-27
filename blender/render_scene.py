@@ -3,13 +3,14 @@ Render one scene from a SceneSpec JSON (written by src/services/renderers/render
 
     blender -b --factory-startup -P blender/render_scene.py -- scene.json
 
-Imports each actor's GLB, plays the requested animation clip (falls back to a procedural
-motion if the model has no matching clip), builds a style-appropriate set, animates the
-camera and renders an H.264 MP4 with EEVEE. Targets Blender 4.x.
+Builds the scene's set (spec.setting + spec.timeOfDay, see sets.py), imports each actor's GLB,
+plays the requested animation clip (falls back to a procedural motion if the model has no
+matching clip), animates the camera and renders an H.264 MP4 with EEVEE. Targets Blender 4.x.
 Actors stay inside the centre 9:16 band of the square frame so platform crops never cut them.
 """
 import json
 import math
+import os
 import random
 import sys
 
@@ -46,54 +47,32 @@ try:
 except TypeError:
     scene.view_settings.view_transform = "Filmic"
 
+# EEVEE quality. Samples are the main cost per frame; 32 keeps a 45 s video near the
+# RENDER_BUDGET_MINUTES default (measure with `npm run blender:smoke -- --timing`).
+eevee = scene.eevee
+eevee.taa_render_samples = int(spec.get("samples", 32))
+eevee.use_shadows = True
+if hasattr(eevee, "use_gtao"):
+    eevee.use_gtao = True  # ambient occlusion: grounds characters and props
+if hasattr(eevee, "use_volumetric_shadows"):
+    eevee.use_volumetric_shadows = False  # costly; fog/underwater look fine without
+if hasattr(eevee, "volumetric_tile_size"):
+    eevee.volumetric_tile_size = "8"
+
 # ---- world + set -----------------------------------------------------------
-SKY = {"roblox": (0.35, 0.6, 1.0), "minecraft": (0.45, 0.7, 1.0), "animal": (0.6, 0.85, 1.0), "human": (0.95, 0.85, 0.75)}
-GROUND = {"roblox": (0.35, 0.55, 0.3), "minecraft": (0.25, 0.5, 0.15), "animal": (0.4, 0.65, 0.3), "human": (0.8, 0.78, 0.75)}
+# sets.py lives next to this script; Blender doesn't add the script's folder to the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sets  # noqa: E402
 
-world = bpy.data.worlds.new("world")
-scene.world = world
-world.use_nodes = True
-world.node_tree.nodes["Background"].inputs["Color"].default_value = (*SKY[style], 1)
-world.node_tree.nodes["Background"].inputs["Strength"].default_value = 1.0
-
-
-def mat(rgb, rough=0.8):
-    m = bpy.data.materials.new("m")
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = (*rgb, 1)
-    b.inputs["Roughness"].default_value = rough
-    return m
-
-
-if style == "minecraft":
-    # voxel ground with a little height noise
-    g = mat(GROUND[style])
-    d = mat((0.45, 0.3, 0.18))
-    for x in range(-10, 11):
-        for y in range(-4, 16):
-            h = 0 if abs(x) < 4 and y < 6 else random.choice((0, 0, 1))
-            bpy.ops.mesh.primitive_cube_add(size=1, location=(x, y, -0.5 + h))
-            bpy.context.object.data.materials.append(g if h == 0 or random.random() > 0.3 else d)
-else:
-    bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, 0))
-    bpy.context.object.data.materials.append(mat(GROUND[style]))
-    for _ in range(14):  # background props (simple trees/blocks)
-        x, y = random.uniform(-14, 14), random.uniform(6, 20)
-        if style == "roblox":
-            bpy.ops.mesh.primitive_cube_add(size=random.uniform(1, 2.5), location=(x, y, 1))
-            bpy.context.object.data.materials.append(mat((random.random(), random.random(), random.random()), 0.4))
-        else:
-            bpy.ops.mesh.primitive_cone_add(radius1=1.2, depth=3, location=(x, y, 1.5))
-            bpy.context.object.data.materials.append(mat((0.15, 0.45, 0.2)))
-
-bpy.ops.object.light_add(type="SUN", location=(4, -6, 10))
-sun = bpy.context.object
-sun.data.energy = 3.5
-sun.rotation_euler = (math.radians(50), math.radians(10), math.radians(30))
-bpy.ops.object.light_add(type="AREA", location=(-4, -6, 5))
-bpy.context.object.data.energy = 400
-bpy.context.object.data.size = 6
+setting = sets.build(
+    setting=spec.get("setting"),
+    time_of_day=spec.get("timeOfDay", "day"),
+    style=style,
+    frames=frames,
+    fps=fps,
+    seed=spec["sceneId"],
+)
+print("set", setting)
 
 # ---- actors ----------------------------------------------------------------
 STAGE_HALF_WIDTH = 2.2  # world units at |x|=1 → stays inside the 9:16 centre crop

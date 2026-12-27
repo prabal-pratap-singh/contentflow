@@ -1,0 +1,27 @@
+/**
+ * The sets Blender can build (blender/sets.py, SETTINGS). The script-writer picks one per scene;
+ * the description is what it reads. Keep the names in sync with sets.py: the smoke test
+ * (`npm run blender:smoke`) renders every name here, so a mismatch fails there.
+ */
+export const SCENE_SETTINGS = {
+  meadow: 'open grassy field with flowers, trees and hills; sunny, everyday outdoors',
+  forest: 'dense trees, mushrooms and a fallen log; exploring, hiding, woodland animals',
+  riverbank: 'grassy bank right in front of a flowing river, reeds, rocks and a log; water animals, fishing, crossing',
+  lake: 'shore of a calm lake with hills behind; peaceful, reflective moments',
+  ocean: 'small sand island with a palm tree in the middle of rolling sea waves; open sea, being stranded, sailing',
+  beach: 'sandy beach with palm trees, shells and waves coming in; summer, seaside',
+  underwater: 'sea floor with coral, swaying seaweed, rising bubbles and light rays; anything that happens underwater',
+  sky: 'standing on a big cloud high in the sky, clouds drifting past, wind streaks; flying, weather, air, height',
+  desert: 'sand dunes, cacti and rocks under strong sun; heat, dry places, survival',
+  snow: 'snowy ground and pine trees with falling snow; winter, cold, polar animals',
+  cave: 'dark cave with stalactites, glowing crystals and floating dust; mystery, underground, hidden things',
+  'indoor-room': 'cosy room with a window, bookshelf, table and lamp; explaining, studying, home life',
+  space: 'moon surface with craters, a ringed planet and stars; space, planets, astronomy',
+} as const;
+
+export type SceneSetting = keyof typeof SCENE_SETTINGS;
+export const SETTING_NAMES = Object.keys(SCENE_SETTINGS) as SceneSetting[];
+
+/** Lighting for outdoor sets. Underwater, cave and space have their own lighting; indoor-room uses day or night. */
+export const TIMES_OF_DAY = ['day', 'sunset', 'night'] as const;
+export type TimeOfDay = (typeof TIMES_OF_DAY)[number];
