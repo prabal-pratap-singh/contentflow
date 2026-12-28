@@ -88,6 +88,11 @@ export async function hasFilter(name: string): Promise<boolean> {
   return (await filterList).has(name);
 }
 
+/** Encode for files that get re-encoded later: big, but loses almost nothing. */
+export const INTERMEDIATE_X264 = ['-c:v', 'libx264', '-preset', 'fast', '-crf', '14', '-pix_fmt', 'yuv420p'];
+/** Encode for the uploaded parts. Platforms compress again, so give them a clean source. */
+export const DELIVERY_X264 = ['-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-pix_fmt', 'yuv420p'];
+
 export interface ProbeInfo {
   width: number;
   height: number;
@@ -113,7 +118,7 @@ export async function probe(path: string): Promise<ProbeInfo> {
 export async function concatVideos(files: string[], out: string, listPath: string) {
   await writeFile(listPath, files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'));
   // Re-encode so scenes from different renderers (Blender / AI / mock) join cleanly.
-  await ffmpeg(['-f', 'concat', '-safe', '0', '-i', listPath, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-an', out]);
+  await ffmpeg(['-f', 'concat', '-safe', '0', '-i', listPath, ...INTERMEDIATE_X264, '-an', out]);
 }
 
 /** Returns [start, end] intervals where the picture is (almost) black. */

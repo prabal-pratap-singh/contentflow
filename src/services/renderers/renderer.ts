@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { ModelStyle } from '../../core/types.js';
 import type { SceneSetting, TimeOfDay } from '../../policies/sceneSettings.js';
-import { ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
+import { INTERMEDIATE_X264, ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
 
 export interface SceneActor {
   name: string;
@@ -84,7 +84,7 @@ export class AIVideoRenderer implements SceneRenderer {
         await mkdir(dirname(outPath), { recursive: true });
         await writeFile(raw, Buffer.from(await (await fetch(s.video_url)).arrayBuffer()));
         // normalise to master size / fps / exact duration
-        await ffmpeg(['-i', raw, '-vf', `scale=${spec.size}:${spec.size}:force_original_aspect_ratio=increase,crop=${spec.size}:${spec.size},fps=${spec.fps},tpad=stop_mode=clone:stop_duration=${spec.durationSec}`, '-t', String(spec.durationSec), '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', outPath]);
+        await ffmpeg(['-i', raw, '-vf', `scale=${spec.size}:${spec.size}:force_original_aspect_ratio=increase,crop=${spec.size}:${spec.size},fps=${spec.fps},tpad=stop_mode=clone:stop_duration=${spec.durationSec}`, '-t', String(spec.durationSec), '-an', ...INTERMEDIATE_X264, outPath]);
         return;
       }
     }

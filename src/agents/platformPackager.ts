@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { NonRetryableError, type Agent, type AgentContext } from '../core/agent.js';
 import type { AudioArtifact, Caption, ClipPart, ContentBrief, FinalVideo, Platform, PlatformPackage, Script, ValidationReport } from '../core/types.js';
 import { PLATFORM_SPECS, type PlatformSpec } from '../policies/platformGuidelines.js';
-import { ffmpeg, filterPath, hasFilter, probe, srtTime } from '../services/ffmpeg.js';
+import { DELIVERY_X264, ffmpeg, filterPath, hasFilter, probe, srtTime } from '../services/ffmpeg.js';
 
 interface Input {
   brief: ContentBrief;
@@ -71,7 +71,7 @@ Return {"parts":[{"title":string,"caption":string,"hashtags":string[]}]} with ex
       await writeFile(srt, this.shiftCaptions(audio.captions, r.start, r.end));
       await ffmpeg(['-ss', r.start.toFixed(3), '-t', (r.end - r.start).toFixed(3), '-i', final.path,
         '-vf', this.filter(srt, i + 1, total, text),
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(ctx.config.render.fps),
+        ...DELIVERY_X264, '-r', String(ctx.config.render.fps),
         '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', out]);
       const info = await probe(out);
       parts.push({
@@ -137,7 +137,7 @@ Return {"parts":[{"title":string,"caption":string,"hashtags":string[]}]} with ex
     const chain = [`scale=${H}:${H}`, `crop=${W}:${H}`];
     // libass MarginV is in script units (PlayResY 288 by default) → convert from px
     const marginV = Math.round((safeBottom / H) * 288);
-    if (text.subtitles) chain.push(`subtitles='${filterPath(srt)}':force_style='Fontname=DejaVu Sans,Bold=0,Fontsize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=${marginV}'`);
+    if (text.subtitles) chain.push(`subtitles='${filterPath(srt)}':force_style='Fontname=Arial,Bold=1,Fontsize=16,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=1.6,Shadow=0,Alignment=2,MarginV=${marginV}'`);
     if (total > 1 && text.drawtext) {
       chain.push(`drawtext=text='Part ${index}/${total}':fontcolor=white:fontsize=56:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-tw)/2:y=${safeTop}`);
     }

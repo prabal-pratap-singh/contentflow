@@ -777,7 +777,7 @@ def underwater(tod):
     # rising bubbles
     # opaque, glossy bubbles: see-through ones cost ~20% of the frame time for little visible gain
     bubble = template(sphere("bubble", (0, 0, 0), (0.06, 0.06, 0.06), material("bubble", "#e8f9ff", rough=0.05, emission="#bfefff", strength=0.4), segments=8), base_at_zero=False)
-    drifting("bubbles", bubble, 120, (-8, -4, 0), (8, 14, 8), (0, 0, 0.8), wobble=0.4, seed=5)
+    drifting("bubbles", bubble, 120, (-8, -1.5, 0), (8, 14, 8), (0, 0, 0.8), wobble=0.4, seed=5)
     # light shafts from the surface
     for x in (-4, 1.5, 6):
         bpy.ops.object.light_add(type="SPOT", location=(x, 4, 12))
@@ -847,7 +847,7 @@ def snow(tod):
         if not _blocky:
             cone("snow_cap", (x, y, 3.65), (0.45, 0.45, 0.5), snow_cap)
     flake = template(ico("flake", (0, 0, 0), (0.035, 0.035, 0.035), emissive("flake", "#ffffff", 1.5), subdivisions=1), base_at_zero=False)
-    drifting("snowfall", flake, 900, (-10, -6, 0), (10, 16, 9), (0.2, 0, -1.0), wobble=0.6, seed=4)
+    drifting("snowfall", flake, 900, (-10, -1.5, 0), (10, 16, 9), (0.2, 0, -1.0), wobble=0.6, seed=4)
 
 
 def cave(tod):
@@ -883,7 +883,7 @@ def cave(tod):
     key.data.color = srgb("#ffd6a0")[:3]
     key.rotation_euler = (math.radians(65), 0, 0)
     dust = template(ico("dust", (0, 0, 0), (0.02, 0.02, 0.02), emissive("dust", "#ffe9c4", 0.8), subdivisions=1), base_at_zero=False)
-    drifting("dust", dust, 60, (-8, -4, 0.3), (8, 12, 5), (0.05, 0, 0.05), wobble=1.0, seed=8)
+    drifting("dust", dust, 60, (-8, -1.5, 0.3), (8, 12, 5), (0.05, 0, 0.05), wobble=1.0, seed=8)
 
 
 def indoor_room(tod):
