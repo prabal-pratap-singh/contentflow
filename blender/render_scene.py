@@ -90,10 +90,22 @@ STAGE_HALF_WIDTH = 2.2  # world units at |x|=1 → stays inside the 9:16 centre 
 actor_objects = []  # every imported object, for the rim light and camera framing
 
 
+SWIMMER_LENGTH, SWIMMER_HEIGHT, SWIMMER_TURN = 2.2, 1.3, 55
+
+
+def is_swimmer(actions):
+    names = " ".join(a.name.lower() for a in actions)
+    return "swim" in names and "idle" not in names and "walk" not in names
+
+
 def import_actor(actor):
     before = set(bpy.data.objects)
     actions_before = set(bpy.data.actions)
-    bpy.ops.import_scene.gltf(filepath=actor["modelPath"])
+    options = {}
+    if "disable_bone_shape" in bpy.ops.import_scene.gltf.get_rna_type().properties:
+        # otherwise the importer adds a helper sphere that throws off size and framing
+        options["disable_bone_shape"] = True
+    bpy.ops.import_scene.gltf(filepath=actor["modelPath"], **options)
     new = [o for o in bpy.data.objects if o not in before]
     actor_objects.extend(new)
     holder = bpy.data.objects.new(f"actor_{actor['name']}", None)
@@ -101,37 +113,86 @@ def import_actor(actor):
     for o in new:
         if o.parent is None:
             o.parent = holder
-    # normalise height to ~2 units
-    pts = [o.matrix_world @ Vector(c) for o in new if o.type == "MESH" for c in o.bound_box]
-    if pts:
-        height = max(p.z for p in pts) - min(p.z for p in pts)
-        holder.scale = [2.0 / max(height, 1e-3)] * 3
-    holder.location = (actor["position"]["x"] * STAGE_HALF_WIDTH, actor["position"]["z"] * 2.0, 0)
     actions = [a for a in bpy.data.actions if a not in actions_before]
-    return holder, [o for o in new if o.type == "ARMATURE"], actions
+    # normalise height to ~2 units, with the feet on the ground wherever the model's origin is
+    # Measure the rest pose: the importer leaves some clip playing, and a grazing or crouching
+    # pose would make the same model come out bigger in one scene than in the next.
+    ground = 0.0
+    rigs = [o.data for o in new if o.type == "ARMATURE"]
+    for r in rigs:
+        r.pose_position = "REST"
+    deps = bpy.context.evaluated_depsgraph_get()
+    pts = []
+    for o in new:
+        if o.type == "MESH":
+            e = o.evaluated_get(deps)
+            pts += [e.matrix_world @ Vector(c) for c in e.bound_box]
+    for r in rigs:
+        r.pose_position = "POSE"
+    if pts:
+        low, high = min(p.z for p in pts), max(p.z for p in pts)
+        if is_swimmer(actions):
+            # fish are long rather than tall, and hang in the water instead of standing
+            length = max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3))
+            scale = SWIMMER_LENGTH / max(length, 1e-3)
+            ground = SWIMMER_HEIGHT - (low + high) / 2 * scale
+            # half turned, towards the middle: a fish seen head-on is hard to recognise
+            holder.rotation_euler.z = math.radians(-SWIMMER_TURN if actor["position"]["x"] > 0 else SWIMMER_TURN)
+        else:
+            scale = 2.0 / max(high - low, 1e-3)
+            ground = -low * scale
+        holder.scale = [scale] * 3
+    holder.location = (actor["position"]["x"] * STAGE_HALF_WIDTH, actor["position"]["z"] * 2.0, ground)
+    return holder, new, actions
+
+
+# Downloaded models name their clips differently, so each action lists what to look for.
+CLIP_NAMES = {
+    "idle": ("idle", "stand", "breath", "survey", "swimming_normal", "swim"),
+    "talk": ("talk", "speak", "chat"),
+    "wave": ("wave", "waving", "greet", "hello"),
+    "walk": ("walk", "swimming_normal", "swim"),
+    "run": ("run", "sprint", "gallop", "walk", "swimming_fast"),
+    "jump": ("jump", "hop", "swimming_impulse"),
+    "dance": ("dance", "dancing", "cheer"),
+    "look-around": ("look", "survey"),
+    "point": ("point", "interact"),
+    "sit": ("sit",),
+}
+
+
+def find_clip(actions, name):
+    for word in CLIP_NAMES.get(name, (name,)):
+        hits = [a for a in actions if word in a.name.lower()]
+        if hits:
+            return min(hits, key=lambda a: len(a.name))  # "Walk" rather than "Walk_Carry"
+    return None
 
 
 def play_clip(armatures, actions, name):
-    """Assign a clip by name and loop it; returns False if the model has no such clip."""
+    """Loop the clip for an action. Without one, loop the idle clip, so the model isn't frozen
+    in its rest pose, and return False so the caller adds root motion too."""
     for a in armatures:
         if not a.animation_data:
             continue
         for t in a.animation_data.nla_tracks:
             t.mute = True
-        match = next((ac for ac in actions if name.lower() in ac.name.lower()), None)
+        exact = find_clip(actions, name.lower())
+        match = exact or find_clip(actions, "idle")
         if not match:
             return False
         a.animation_data.action = match
         for fc in match.fcurves:
             if not any(m.type == "CYCLES" for m in fc.modifiers):
                 fc.modifiers.new("CYCLES")
-        return True
+        return exact is not None
     return False
 
 
 def procedural(holder, action):
     """Fallback motion on the actor root so every scene has life."""
-    x0, y0, _ = holder.location
+    x0, y0, z0 = holder.location
+    turn = holder.rotation_euler.z
     for f in range(1, frames + 1, 3):
         t = f / fps
         z, rz, x = 0.0, 0.0, x0
@@ -146,16 +207,53 @@ def procedural(holder, action):
             rz = math.sin(t * 1.5) * 0.6
         else:  # idle / talk / point
             z = math.sin(t * 2) * 0.03
-        holder.location = (x, y0, z)
-        holder.rotation_euler.z = rz
+        holder.location = (x, y0, z0 + z)
+        holder.rotation_euler.z = turn + rz
         holder.keyframe_insert("location", frame=f)
         holder.keyframe_insert("rotation_euler", frame=f)
 
 
+def bounds(objects):
+    """Corners of the objects' bounds, sampled over the scene so gestures and steps count too."""
+    points = []
+    for f in sorted({round(1 + (frames - 1) * i / 7) for i in range(8)}):
+        scene.frame_set(f)
+        deps = bpy.context.evaluated_depsgraph_get()
+        for o in objects:
+            if o.type == "MESH":
+                e = o.evaluated_get(deps)
+                points += [e.matrix_world @ Vector(c) for c in e.bound_box]
+    scene.frame_set(1)
+    return points
+
+
+GAP = 0.15  # space between neighbours
+
+
+def spread(cast):
+    """Move actors apart, keeping their order, when they'd overlap at their planned positions."""
+    spans = []
+    for holder, objects in cast:
+        xs = [p.x for p in bounds(objects)] or [holder.location.x]
+        spans.append((holder, min(xs), max(xs)))
+    spans.sort(key=lambda s: s[0].location.x)
+    if all(b[1] - a[2] >= GAP for a, b in zip(spans, spans[1:])):
+        return
+    x = -(sum(hi - lo for _, lo, hi in spans) + GAP * (len(spans) - 1)) / 2
+    for holder, lo, hi in spans:
+        holder.location.x += x - lo
+        x += hi - lo + GAP
+
+
+cast, needs_motion = [], []
 for actor in spec["actors"]:
-    holder, arms, actions = import_actor(actor)
-    if not play_clip(arms, actions, actor["action"]):
-        procedural(holder, actor["action"])
+    holder, objects, actions = import_actor(actor)
+    cast.append((holder, objects))
+    if not play_clip([o for o in objects if o.type == "ARMATURE"], actions, actor["action"]):
+        needs_motion.append((holder, actor["action"]))
+spread(cast)
+for holder, action in needs_motion:  # after spread: this motion starts from the final position
+    procedural(holder, action)
 
 # ---- rim light --------------------------------------------------------------
 def rim_light():
@@ -177,7 +275,8 @@ def rim_light():
     rim.light_linking.receiver_collection = linked
 
 
-rim_light()
+if actor_objects:  # with nothing to link to, it would light the whole set
+    rim_light()
 
 # ---- camera ----------------------------------------------------------------
 LENS, SENSOR = 40, 36
@@ -189,20 +288,6 @@ ORBIT = math.radians(20)
 PAN = 0.25
 # Aiming below the actors' middle lifts them in the frame, clear of the captions.
 AIM = Vector((0, 1, 0.8))
-
-
-def actor_points():
-    """Corners of the actors' bounds, sampled over the scene so gestures and steps count too."""
-    points = []
-    for f in sorted({round(1 + (frames - 1) * i / 7) for i in range(8)}):
-        scene.frame_set(f)
-        deps = bpy.context.evaluated_depsgraph_get()
-        for o in actor_objects:
-            if o.type == "MESH":
-                e = o.evaluated_get(deps)
-                points += [e.matrix_world @ Vector(c) for c in e.bound_box]
-    scene.frame_set(1)
-    return points
 
 
 def fit_distance(points, yaws=(0.0,), shifts=(0.0,)):
@@ -220,7 +305,7 @@ def fit_distance(points, yaws=(0.0,), shifts=(0.0,)):
 
 move = spec.get("camera", "static")
 distance = fit_distance(
-    actor_points(),
+    bounds(actor_objects),
     yaws=(-ORBIT, 0.0, ORBIT) if move == "orbit" else (0.0,),
     shifts=(-PAN, PAN) if move in ("pan-left", "pan-right") else (0.0,),
 )

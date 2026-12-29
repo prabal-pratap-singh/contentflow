@@ -42,7 +42,8 @@ Requires Node 20+ and ffmpeg/ffprobe (with libass) on PATH.
 2. Optionally set `AI_VIDEO_*` (hosted video model fallback) and `TEXT_TO_3D_*` (detailed
    animal/human models). Both adapters use a generic submit → poll contract, so adjust the
    field names in `renderer.ts` / `modelGenerators.ts` to match your provider.
-3. Add licensed music to `assets/music/`.
+3. Add licensed music to `assets/music/`, and downloaded 3D models to `assets/models/<style>/<kind>.glb`
+   (e.g. `assets/models/animal/fox.glb`). Models are picked up on the next run.
 4. Run a job. It stops at `AWAITING_APPROVAL`, so review the parts in `data/work/<jobId>/`, then
    run `approve <jobId>` to publish. Set `AUTO_PUBLISH=1` once you trust it.
 
@@ -51,6 +52,7 @@ Requires Node 20+ and ffmpeg/ffprobe (with libass) on PATH.
 ```
 run --topic "..." [--style roblox|minecraft|animal|human] [--duration 45] [--platforms instagram,youtube]
 status <jobId>    list <jobs>    approve <jobId>    retry <jobId>    resume <jobId>    models [style]
+import-model <file.glb> --style animal --kind fox [--tags "red,forest"]
 ```
 
 ## Layout

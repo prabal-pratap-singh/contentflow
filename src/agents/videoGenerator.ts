@@ -104,7 +104,8 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
   private async availableRenderers(ctx: AgentContext) {
     const ok: SceneRenderer[] = [];
     for (const r of this.renderers) {
-      if (r.name === 'mock' && !ctx.config.dryRun) continue;
+      // dry runs use only the mock, live runs never do
+      if ((r.name === 'mock') !== ctx.config.dryRun) continue;
       if (await r.available()) ok.push(r);
     }
     const pref = ctx.config.render.preferred;

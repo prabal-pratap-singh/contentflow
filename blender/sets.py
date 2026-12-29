@@ -11,10 +11,12 @@ towards +y, so the visible ground runs from about y = -6 into the distance.
 The names in SETTINGS must match src/policies/sceneSettings.ts (the smoke test renders
 every name in that file, so a mismatch fails there).
 
-Built only from primitives, procedural materials and a few geometry-node scatters, so
-nothing has to be downloaded and every frame stays cheap enough for the render budget.
+Trees, rocks, bushes and mushrooms come from assets/props/nature.blend (see build_props.py).
+Everything else is primitives, procedural materials and a few geometry-node scatters, so
+every frame stays cheap enough for the render budget.
 """
 import math
+import os
 import random
 
 import bpy
@@ -211,6 +213,68 @@ def displace(o, strength, scale, seed_offset=0.0):
     mod.strength = strength
     mod.mid_level = 0.5 + seed_offset
     return mod
+
+
+# ---------------------------------------------------------------------------
+# modelled props
+# ---------------------------------------------------------------------------
+
+PROPS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "props", "nature.blend")
+
+
+def load_props():
+    """Loads the scenery meshes once per scene."""
+    if "Rock_Medium_1" in bpy.data.meshes:
+        return
+    with bpy.data.libraries.load(PROPS_FILE) as (src, dst):
+        dst.meshes = src.meshes
+        dst.materials = ["Rocks_Desert"]
+
+
+def prop(names, x, y, height, z=0.0, mat=None):
+    """Places one of `names`, picked and turned at random. Copies share a mesh, so they're cheap."""
+    load_props()
+    mesh = bpy.data.meshes[_rng.choice(names)]
+    o = bpy.data.objects.new(mesh.name, mesh)
+    _scene.collection.objects.link(o)
+    top = max(v[2] for v in o.bound_box)  # what's below 0 (roots) stays in the ground
+    o.scale = [height / top] * 3
+    o.location = (x, y, z)
+    o.rotation_euler.z = _rng.uniform(0, math.tau)
+    # Shadows of cut-out leaves are what makes these expensive: with them the forest takes
+    # 60% longer per frame. Trees stand in the background, where they're hardly missed.
+    o.visible_shadow = mesh.name.startswith(("Rock", "Mushroom"))
+    if mat:
+        for slot in o.material_slots:
+            slot.link = "OBJECT"
+            slot.material = mat(mesh.materials[slot.slot_index]) if callable(mat) else mat
+    return o
+
+
+def snowy(m):
+    """A copy of a material with snow lying on everything that faces up."""
+    name = m.name + "_snow"
+    if name in bpy.data.materials:
+        return bpy.data.materials[name]
+    m = m.copy()
+    m.name = name
+    nt = m.node_tree
+    base = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED").inputs["Base Color"]
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    axes = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(geo.outputs["Normal"], axes.inputs[0])
+    amount = nt.nodes.new("ShaderNodeMapRange")
+    amount.inputs["From Min"].default_value, amount.inputs["From Max"].default_value = 0.25, 0.6
+    nt.links.new(axes.outputs["Z"], amount.inputs["Value"])
+    mix = nt.nodes.new("ShaderNodeMix"); mix.data_type = "RGBA"
+    nt.links.new(amount.outputs[0], mix.inputs["Factor"])
+    if base.is_linked:
+        nt.links.new(base.links[0].from_socket, mix.inputs[6])
+    else:
+        mix.inputs[6].default_value = base.default_value
+    mix.inputs[7].default_value = srgb("#f4f8ff")
+    nt.links.new(mix.outputs[2], base)
+    return m
 
 
 # ---------------------------------------------------------------------------
@@ -494,20 +558,14 @@ def flowers(density=1.0, colors=("#ff6fa8", "#ffd23f")):
                       seed=_rng.randint(0, 999), mask_stage=True, keep_surface=False)
 
 
-def tree(x, y, kind="round", scale=1.0):
-    """Cartoon tree: trunk + blobby canopy. `pine` = stacked cones, `palm` = bent trunk + fronds."""
+def tree(x, y, kind="round", scale=1.0, snow=False):
+    """`round` and `pine` are modelled props, `palm` = bent trunk + fronds."""
     s = scale * _rng.uniform(0.8, 1.25)
     trunk_m = material("trunk", "#7a4e2d", rough=0.9)
     if _blocky:
         cube("trunk", (x, y, 1.0 * s), (0.5 * s, 0.5 * s, 2.0 * s), trunk_m)
         leaf_m = material("leaves", _rng.choice(["#3f8f3a", "#4aa34a"]), rough=0.9)
         cube("canopy", (x, y, 2.6 * s), (2.0 * s, 2.0 * s, 1.6 * s), leaf_m)
-        return
-    if kind == "pine":
-        cylinder("trunk", (x, y, 0.6 * s), (0.18 * s, 0.18 * s, 1.2 * s), trunk_m)
-        leaf_m = random_tint("pine", "#1f6b4a", "#2e8b57")
-        for i, (r, z) in enumerate(((1.3, 1.6), (1.0, 2.5), (0.7, 3.3))):
-            cone("pine", (x, y, z * s), (r * s, r * s, 1.3 * s), leaf_m)
         return
     if kind == "palm":
         trunk = cylinder("palm_trunk", (x, y, 1.6 * s), (0.16 * s, 0.16 * s, 3.2 * s), material("palm_trunk", "#a0743f"))
@@ -519,19 +577,23 @@ def tree(x, y, kind="round", scale=1.0):
             f = cone("frond", top + Vector((math.cos(a) * 0.9 * s, math.sin(a) * 0.9 * s, -0.2 * s)), (0.25 * s, 1.2 * s, 0.06 * s), frond_m, verts=4)
             f.rotation_euler = (math.radians(15), 0, a + math.pi / 2)
         return
-    cylinder("trunk", (x, y, 0.8 * s), (0.2 * s, 0.2 * s, 1.6 * s), trunk_m)
-    leaf_m = random_tint("leaves", "#3f8f3a", "#7cc36b")
-    for dx, dy, dz, r in ((0, 0, 2.2, 1.1), (0.6, 0.2, 1.9, 0.8), (-0.55, -0.1, 2.0, 0.8), (0.1, 0.3, 2.8, 0.75)):
-        ico("canopy", (x + dx * s, y + dy * s, dz * s), (r * s, r * s, r * 0.9 * s), leaf_m)
+    # CommonTree_4 is nearly bare and looks out of place
+    names = [f"Pine_{i}" for i in range(1, 6)] if kind == "pine" else [f"CommonTree_{i}" for i in (1, 2, 3, 5)]
+    prop(names, x, y, 5.5 * s, mat=snowy if snow else None)
 
 
-def rock(x, y, scale=1.0, color="#8d8f96"):
+def bush(x, y, scale=1.0):
+    prop(["Bush_Common_Flowers"], x, y, 1.1 * scale * _rng.uniform(0.7, 1.3))
+
+
+def rock(x, y, scale=1.0, color="#8d8f96", sandy=False):
     s = scale * _rng.uniform(0.6, 1.4)
     if _blocky:
         cube("rock", (x, y, 0.4 * s), (0.9 * s, 0.8 * s, 0.8 * s), material("rock", color, rough=0.9))
         return
-    r = ico("rock", (x, y, 0.25 * s), (0.7 * s, 0.6 * s, 0.45 * s), random_tint("rock", color, "#b6b8bd", rough=0.9), subdivisions=1)
-    r.rotation_euler = (0, 0, _rng.uniform(0, math.tau))
+    if sandy:
+        load_props()
+    prop([f"Rock_Medium_{i}" for i in range(1, 4)], x, y, 0.8 * s, mat=bpy.data.materials["Rocks_Desert"] if sandy else None)
 
 
 def cloud(x, y, z, scale=1.0, mat=None):
@@ -614,6 +676,9 @@ def meadow(tod):
         tree(x, y)
     for x, y in scatter_xy(6, (-12, 12), (-3, 12)):
         rock(x, y, 0.6)
+    if not _blocky:
+        for x, y in scatter_xy(7, (-14, 14), (3, 16)):
+            bush(x, y)
     if tod != "night":
         drifting_clouds(5, (12, 18), (40, 60), 0.4)
     else:
@@ -630,10 +695,11 @@ def forest(tod):
         grass(density=40, colors=("#3d7d2c", "#6fae4a"))
     for x, y in scatter_xy(26, (-20, 20), (3, 30)):
         tree(x, y, kind=_rng.choice(["round", "pine", "pine"]))
-    mush_cap = material("mushroom", "#e63946")
-    for x, y in scatter_xy(8, (-8, 8), (-4, 8)):
-        cylinder("stem", (x, y, 0.15), (0.06, 0.06, 0.3), material("stem", "#f1e3c8"))
-        sphere("cap", (x, y, 0.32), (0.18, 0.18, 0.1), mush_cap)
+    for x, y in scatter_xy(8, (-8, 8), (-2, 8)):
+        prop(["Mushroom_Common"], x, y, _rng.uniform(0.35, 0.6))
+    if not _blocky:
+        for x, y in scatter_xy(7, (-12, 12), (3, 14)):
+            bush(x, y)
     log = cylinder("log", (-5.5, 3.5, 0.3), (0.3, 0.3, 2.6), material("log", "#6b4226"))
     log.rotation_euler = (0, math.radians(90), math.radians(20))
     if tod == "night":
@@ -658,6 +724,9 @@ def riverbank(tod):
     log.rotation_euler = (0, math.radians(90), math.radians(-15))
     for x, y in scatter_xy(8, (-14, 14), (2.5, 5)):
         rock(x, y, 0.5)
+    if not _blocky:
+        for x, y in ((-5.5, 3.2), (6.8, 2.6)):
+            bush(x, y)
     for x, y in scatter_xy(7, (-25, 25), (16, 34)):
         tree(x, y)
 
@@ -677,6 +746,9 @@ def lake(tod):
         rock(x, y, 0.5)
     for x in (-9, 8.5):
         tree(x, 1.5)
+    if not _blocky:
+        for x, y in ((-5.5, 2.8), (5.8, 3.2)):
+            bush(x, y)
     if tod != "night":
         drifting_clouds(4, (14, 20), (60, 80), 0.3)
 
@@ -689,7 +761,7 @@ def ocean(tod):
     tree(-3.2, 2.2, kind="palm", scale=0.9)
     for i in range(5):
         a = _rng.uniform(0, math.tau)
-        rock(math.cos(a) * 4.2, 0.5 + math.sin(a) * 3.2, 0.35, color="#a88f6a")
+        rock(math.cos(a) * 4.2, 0.5 + math.sin(a) * 3.2, 0.35, color="#a88f6a", sandy=True)
     if tod != "night":
         drifting_clouds(6, (12, 20), (40, 80), 0.5)
 
@@ -829,7 +901,7 @@ def desert(tod):
                 arm_h = h * _rng.uniform(0.4, 0.6)
                 cylinder("cactus_arm", (x + side * 0.45, y, arm_h + 0.3), (0.17, 0.17, 0.7), cactus_m)
     for x, y in scatter_xy(10, (-14, 14), (-3, 14)):
-        rock(x, y, 0.6, color="#b5835a")
+        rock(x, y, 0.6, color="#b5835a", sandy=True)
 
 
 def snow(tod):
@@ -841,11 +913,8 @@ def snow(tod):
         g = plane("snow", (0, 0, 0), (80, 80), varied("snow", "#e6eef8", "#ffffff", scale=0.3, rough=0.6))
         hills = plane("snow_hills", (0, 45, -0.5), (160, 50), varied("snow_hills", "#dde7f3", "#ffffff", scale=0.12), subdivisions=6)
         displace(hills, 7.0, 7.0)
-    snow_cap = material("snow_cap", "#ffffff", rough=0.6)
     for x, y in scatter_xy(14, (-20, 20), (4, 28)):
-        tree(x, y, kind="pine")
-        if not _blocky:
-            cone("snow_cap", (x, y, 3.65), (0.45, 0.45, 0.5), snow_cap)
+        tree(x, y, kind="pine", snow=True)
     flake = template(ico("flake", (0, 0, 0), (0.035, 0.035, 0.035), emissive("flake", "#ffffff", 1.5), subdivisions=1), base_at_zero=False)
     drifting("snowfall", flake, 900, (-10, -1.5, 0), (10, 16, 9), (0.2, 0, -1.0), wobble=0.6, seed=4)
 

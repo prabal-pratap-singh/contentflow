@@ -2,3 +2,5 @@ node_modules/
 dist/
 data/
 .env
+# downloaded model packs (1.2 GB); converted ones live in assets/models
+assets/raw-models/

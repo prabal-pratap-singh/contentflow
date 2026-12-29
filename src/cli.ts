@@ -1,6 +1,10 @@
 #!/usr/bin/env node
+import { resolve } from 'node:path';
 import { buildHarness } from './app.js';
 import type { ContentBrief, Job, ModelStyle, Platform } from './core/types.js';
+import { fileSha256 } from './services/assetStore.js';
+import { readGlb } from './services/glb.js';
+import { MODEL_STYLES } from './services/modelLibrary.js';
 
 const HELP = `contentflow — multi-agent short-form video pipeline
 
@@ -12,6 +16,8 @@ const HELP = `contentflow — multi-agent short-form video pipeline
   retry <jobId>         re-run a FAILED job from the stage that failed
   resume <jobId>        continue a job interrupted mid-run
   models [style]        list the reusable 3D model library
+  import-model <file.glb> --style animal --kind fox [--tags "red,forest"]
+                        add a downloaded model; videos use it for characters of that kind
 
 env: DRY_RUN=1 runs fully offline (mock LLM / renderer / TTS / publishers).`;
 
@@ -83,10 +89,31 @@ async function main() {
       break;
     }
     case 'models':
-      for (const m of (await models.all()).filter((m) => !id || m.style === id)) {
+      await models.syncFolder(config.modelsDir, console.log);
+      for (const m of (await models.active()).filter((m) => !id || m.style === id)) {
         console.log(`${m.style.padEnd(10)} ${m.kind.padEnd(16)} used ${String(m.timesUsed).padStart(3)}x  ${m.source.padEnd(10)} ${m.uri}`);
       }
       break;
+    case 'import-model': {
+      const file = rest[0];
+      if (!file || file.startsWith('--')) throw new Error('usage: import-model <file.glb> --style animal --kind fox [--tags "red,forest"]');
+      const style = f.style as ModelStyle;
+      if (!MODEL_STYLES.includes(style)) throw new Error(`--style must be one of: ${MODEL_STYLES.join(', ')}`);
+      const kind = f.kind?.toLowerCase().trim();
+      if (!kind || kind === 'true') throw new Error('--kind is required, e.g. --kind fox');
+      const path = resolve(file);
+      const { animations, rigged } = await readGlb(path);
+
+      const sha256 = await fileSha256(path);
+      const existing = (await models.all()).find((m) => m.sha256 === sha256);
+      if (existing) throw new Error(`this file is already in the library as ${existing.style}/${existing.kind}`);
+
+      const tags = [...new Set([kind, ...(f.tags ?? '').split(',').map((t) => t.toLowerCase().trim())])].filter(Boolean);
+      const asset = await models.register(path, { style, kind, tags, animations, source: 'library' });
+      console.log(`imported ${style}/${kind}\nclips    ${animations.join(', ') || 'none'}\nstored   ${asset.uri}`);
+      if (!rigged || !animations.length) console.log('note     no usable animation: the whole model will only bob and sway');
+      break;
+    }
     default:
       console.log(HELP);
   }

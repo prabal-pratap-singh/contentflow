@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
+import { join, parse } from 'node:path';
 import type { ModelAsset, ModelStyle } from '../core/types.js';
 import { type AssetStore, fileSha256 } from './assetStore.js';
+import { readGlb } from './glb.js';
 
 const INDEX_KEY = 'models/index.json';
+export const MODEL_STYLES: ModelStyle[] = ['roblox', 'minecraft', 'animal', 'human'];
 
 /**
  * Reusable 3D model library backed by cloud storage.
@@ -16,6 +20,7 @@ const INDEX_KEY = 'models/index.json';
  */
 export class ModelLibrary {
   private cache?: ModelAsset[];
+  private syncing: Promise<unknown> = Promise.resolve();
 
   constructor(private store: AssetStore, private opts: { excludePlaceholders: boolean }) {}
 
@@ -24,18 +29,31 @@ export class ModelLibrary {
     return this.opts.excludePlaceholders ? this.cache.filter((m) => !m.tags.includes('placeholder')) : this.cache;
   }
 
+  /** Models that can be cast in a new video. */
+  async active() {
+    return (await this.all()).filter((m) => !m.retired);
+  }
+
   async get(id: string) {
     return (await this.all()).find((m) => m.id === id);
   }
 
-  /** Best match by style + kind + tag overlap. Returns undefined if nothing is close enough. */
+  /**
+   * Best match by style + kind + tag overlap. Returns undefined if nothing is close enough.
+   * Imported models beat generated ones of the same kind: someone picked them on purpose.
+   */
   async find(style: ModelStyle, kind: string, tags: string[] = []): Promise<ModelAsset | undefined> {
-    const norm = (s: string) => s.toLowerCase().trim();
+    const norm = (s: string) => s.toLowerCase().trim().replace(/[\s_-]+/g, ' ');
     const want = new Set([norm(kind), ...tags.map(norm)]);
     let best: { m: ModelAsset; score: number } | undefined;
-    for (const m of await this.all()) {
+    for (const m of await this.active()) {
       if (m.style !== style) continue;
-      let score = norm(m.kind) === norm(kind) ? 10 : 0;
+      const sameKind = norm(m.kind) === norm(kind);
+      let score = sameKind ? 10 : 0;
+      if (m.source === 'library') {
+        if (sameKind) score += 100;
+        else if (m.tags.some((t) => norm(t) === norm(kind))) score += 50; // an alias, e.g. dog → husky
+      }
       for (const t of m.tags) if (want.has(norm(t))) score += 2;
       score += Math.min(m.timesUsed, 5) * 0.1; // prefer proven assets for character consistency
       if (score >= 10 && (!best || score > best.score)) best = { m, score };
@@ -53,6 +71,77 @@ export class ModelLibrary {
     this.cache = [...(this.cache ?? []), asset];
     await this.store.putJson(INDEX_KEY, this.cache);
     return asset;
+  }
+
+  /**
+   * Brings the library in line with a folder of `<style>/<kind>.glb` files, e.g. animal/fox.glb.
+   * New files are added; replaced or removed ones stop being cast. A bad file is reported and
+   * skipped. Other names for a model go in aliases.json: { "animal/husky": ["dog"] }.
+   * Runs one at a time, because jobs share the library.
+   */
+  syncFolder(dir: string, log: (msg: string) => void): Promise<void> {
+    const next = this.syncing.then(() => this.readFolder(dir, log));
+    this.syncing = next.catch(() => {});
+    return next;
+  }
+
+  private async readFolder(dir: string, log: (msg: string) => void) {
+    await this.all();
+    const before = JSON.stringify(this.cache);
+    const present = new Map<string, string>(); // folderFile → sha256
+    const aliases = await this.readAliases(dir, log);
+    for (const style of MODEL_STYLES) {
+      const folder = join(dir, style);
+      if (!existsSync(folder)) continue;
+      for (const file of (await readdir(folder)).sort()) {
+        if (file.startsWith('.')) continue;
+        const folderFile = `${style}/${file}`;
+        const path = join(folder, file);
+        try {
+          const { animations } = await readGlb(path);
+          const sha256 = await fileSha256(path);
+          present.set(folderFile, sha256);
+          const known = this.cache!.find((m) => m.sha256 === sha256);
+          const kind = parse(file).name.toLowerCase().trim();
+          const tags = [kind, ...(aliases[`${style}/${kind}`] ?? [])];
+          if (known) {
+            if (known.folderFile && known.folderFile !== folderFile) {
+              if (existsSync(join(dir, known.folderFile))) {
+                log(`skipped model ${folderFile}: same model as ${known.folderFile}`);
+                continue;
+              }
+              log(`renamed model ${known.folderFile} to ${folderFile}`);
+              Object.assign(known, { style, kind, folderFile });
+            }
+            if (known.folderFile) Object.assign(known, { tags, retired: undefined });
+            continue;
+          }
+          await this.register(path, { style, kind, tags, animations, source: 'library', folderFile });
+          log(`added model ${folderFile} (clips: ${animations.join(', ') || 'none'})`);
+        } catch (e) {
+          log(`skipped model ${folderFile}: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+    }
+    const shas = new Set(present.values());
+    for (const m of this.cache!) {
+      if (m.folderFile && !m.retired && !shas.has(m.sha256)) {
+        m.retired = true;
+        log(`no longer using ${m.folderFile}: the file was replaced or removed`);
+      }
+    }
+    if (JSON.stringify(this.cache) !== before) await this.store.putJson(INDEX_KEY, this.cache);
+  }
+
+  private async readAliases(dir: string, log: (msg: string) => void): Promise<Record<string, string[]>> {
+    const path = join(dir, 'aliases.json');
+    if (!existsSync(path)) return {};
+    try {
+      return JSON.parse(await readFile(path, 'utf8')) as Record<string, string[]>;
+    } catch (e) {
+      log(`ignored ${path}: ${e instanceof Error ? e.message : e}`);
+      return {};
+    }
   }
 
   async markUsed(ids: string[]) {

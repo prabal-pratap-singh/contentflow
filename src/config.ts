@@ -53,6 +53,8 @@ export const config = {
   /** Defaults to on when the chosen LLM has no API key, so a fresh checkout runs offline. */
   dryRun: bool('DRY_RUN', !llmIsReady(llmProvider)),
   dataDir: resolve(env('DATA_DIR', './data')),
+  /** Your own 3D models, as <style>/<kind>.glb. Picked up automatically. */
+  modelsDir: resolve(env('MODELS_DIR', './assets/models')),
 
   llm: {
     provider: llmProvider,

@@ -86,6 +86,10 @@ export interface ModelAsset {
   sha256: string;
   createdAt: string;
   timesUsed: number;
+  /** Set for models picked up from the models folder, e.g. "animal/fox.glb". */
+  folderFile?: string;
+  /** Its file was replaced or removed: not cast again, but earlier jobs can still render it. */
+  retired?: boolean;
 }
 
 export interface CastingPlan {

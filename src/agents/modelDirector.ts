@@ -34,7 +34,8 @@ export class ModelDirectorAgent implements Agent<Input, CastingPlan> {
   constructor(private generators: ModelGenerator[]) {}
 
   async run({ script, brief }: Input, ctx: AgentContext): Promise<CastingPlan> {
-    const library = await ctx.models.all();
+    await ctx.models.syncFolder(ctx.config.modelsDir, (msg) => ctx.log(msg));
+    const library = await ctx.models.active();
     const catalogue = library.map((m) => `${m.style}/${m.kind} [${m.tags.join(',')}] used ${m.timesUsed}x`).slice(0, 200);
 
     const d = await ctx.llm.json<Decision>({
@@ -42,7 +43,7 @@ export class ModelDirectorAgent implements Agent<Input, CastingPlan> {
       reasoning: 'low',
       system: `You are the art director for a 3D animated short-form channel. Pick ONE style for the whole video:\n${Object.entries(STYLES).map(([k, v]) => `- ${k}: ${v}`).join('\n')}
 Designs must be original (inspired by the art style, never copying a game's characters or branding).
-Prefer reusing existing library models when the "kind" matches, so recurring characters stay consistent.`,
+Library models look better than newly generated ones. When one reasonably fits a character, return its exact "kind" from the library list; give different characters different kinds. Pick a style the library covers well unless the brief asks for another.`,
       prompt: `Brief style hint: ${brief.styleHint ?? 'none'}\nScript characters: ${JSON.stringify(script.characters)}\nScenes: ${script.scenes.map((s) => s.visual).join(' | ')}\n\nExisting library (${library.length}):\n${catalogue.join('\n') || '(empty)'}\n
 Return {"style":..., "rationale":string, "environment":string, "characters":[{"name":string,"kind":string,"tags":string[],"colors":["#hex"],"description":string}]} with one entry per script character.`,
       validate: (x) => (!STYLES[x?.style] ? 'invalid style' : x.characters?.length !== script.characters.length ? 'need one entry per script character' : undefined),
