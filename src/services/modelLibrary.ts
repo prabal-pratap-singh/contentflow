@@ -39,22 +39,24 @@ export class ModelLibrary {
   }
 
   /**
-   * Best match by style + kind + tag overlap. Returns undefined if nothing is close enough.
+   * Best match by kind + tag overlap, preferring the requested style when possible.
    * Imported models beat generated ones of the same kind: someone picked them on purpose.
    */
   async find(style: ModelStyle, kind: string, tags: string[] = []): Promise<ModelAsset | undefined> {
     const norm = (s: string) => s.toLowerCase().trim().replace(/[\s_-]+/g, ' ');
-    const want = new Set([norm(kind), ...tags.map(norm)]);
+    const kindName = (s: string) => norm(s.split('/').at(-1) ?? s);
+    const wantedKind = kindName(kind);
+    const want = new Set([wantedKind, ...tags.map(norm)]);
     let best: { m: ModelAsset; score: number } | undefined;
     for (const m of await this.active()) {
-      if (m.style !== style) continue;
-      const sameKind = norm(m.kind) === norm(kind);
+      const sameKind = kindName(m.kind) === wantedKind;
       let score = sameKind ? 10 : 0;
       if (m.source === 'library') {
         if (sameKind) score += 100;
-        else if (m.tags.some((t) => norm(t) === norm(kind))) score += 50; // an alias, e.g. dog → husky
+        else if (m.tags.some((t) => norm(t) === wantedKind)) score += 50; // an alias, e.g. dog → husky
       }
       for (const t of m.tags) if (want.has(norm(t))) score += 2;
+      if (m.style === style) score += 10;
       score += Math.min(m.timesUsed, 5) * 0.1; // prefer proven assets for character consistency
       if (score >= 10 && (!best || score > best.score)) best = { m, score };
     }
