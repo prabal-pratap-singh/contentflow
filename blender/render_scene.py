@@ -66,10 +66,11 @@ else:
 # Rooms have two big soft lights, whose shadows double the cost of a sample. Half the samples
 # halves their render time, for a slight grain in the shadows. Don't drop a light's shadow
 # instead: without the ceiling light's, the actors seem to float.
-# The meadow is dense, so a sample costs more there; 20 look the same as 32 and keep it in budget.
+# The outdoor places are dense, so a sample costs more there; 20 look the same as 32 and keep them in budget.
+OUTDOORS = {"meadow", "forest", "riverbank", "lake", "park", "ocean", "beach", "desert", "snow", "sky"}
 in_room = spec.get("setting") in ROOMS
 eevee = scene.eevee
-eevee.taa_render_samples = int(spec.get("samples", 16 if in_room else 20 if spec.get("setting") == "meadow" else 32))
+eevee.taa_render_samples = int(spec.get("samples", 16 if in_room else 20 if spec.get("setting") in OUTDOORS else 32))
 eevee.use_shadows = True
 if hasattr(eevee, "use_gtao"):
     eevee.use_gtao = True  # ambient occlusion: grounds characters and props

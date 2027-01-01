@@ -5,6 +5,9 @@ Called by sets.py. Everything that grows comes from assets/props/meadow.blend (b
 Cartoon uses the textured models on rolling ground; roblox uses the flat-coloured ones in bright
 plastic on a stepped, studded plate; minecraft turns those into voxels on stepped dirt blocks.
 
+The building blocks (land, sky, grass, flowers, trees) also make the forest, riverbank, lake and
+park: see green_places.py. Those set LAND to a shape of their own first.
+
 The stage (around the origin, where the actors stand) is flat, with only short grass and no props.
 """
 import math
@@ -26,10 +29,15 @@ LOOK = {
 
 
 def build(tod):
+    LAND.update(height=meadow_height, edge=meadow_edge)
     load()
     sky(tod)
     s.lights(tod)
     (blocky if s._blocky else cartoon)(tod)
+    flying(tod)
+
+
+def flying(tod):
     if tod == "night":
         glow = s.emissive("firefly", "#ffc23d", 4.0)
         fly = s.template(s.ico("firefly", (0, 0, 0), (0.022, 0.022, 0.022), glow, subdivisions=1), base_at_zero=False)
@@ -58,12 +66,23 @@ def path_x(y):
     return 1.1 * math.sin((y - 1) * 0.24) * smooth(1, 9, y) - 0.25 * min(0, y)
 
 
-def path_edge(x, y):
-    """Distance to the edge of the path, negative on it."""
-    return abs(x - path_x(y)) - (0.62 + 0.2 * noise.noise((0, y * 0.5, 3)))
+LAND = {}  # the place being built: its `height` and path `edge`, both functions of (x, y)
 
 
 def height(x, y):
+    return LAND["height"](x, y)
+
+
+def path_edge(x, y):
+    """Distance to the edge of bare ground (a path, a shore), negative on it."""
+    return LAND["edge"](x, y)
+
+
+def meadow_edge(x, y):
+    return abs(x - path_x(y)) - (0.62 + 0.2 * noise.noise((0, y * 0.5, 3)))
+
+
+def meadow_height(x, y):
     """Flat on the stage, then rolling and rising into hills."""
     away = smooth(5, 34, math.hypot(max(0, abs(x) - 3) * 1.1, max(0, y)))
     roll = 0.5 + 0.5 * noise.noise((x * 0.07, y * 0.07, 1.7))
@@ -141,8 +160,9 @@ def place(name, x, y, tall, z=None, turn=None, shadow=True):
 # sky, clouds, butterflies
 # ---------------------------------------------------------------------------
 
-def sky(tod):
-    """The light comes from the same sky as elsewhere, but the camera sees a clear gradient."""
+def sky(tod, colors=None):
+    """The light comes from the same sky as elsewhere, but the camera sees a clear gradient.
+    `colors`: for a place with a day of its own."""
     world = s.world_sky(tod)
     nt = world.node_tree
     new, link = nt.nodes.new, nt.links.new
@@ -150,7 +170,7 @@ def sky(tod):
     axes, coords, ramp = new("ShaderNodeSeparateXYZ"), new("ShaderNodeTexCoord"), new("ShaderNodeValToRGB")
     link(coords.outputs["Generated"], axes.inputs[0])
     link(axes.outputs["Z"], ramp.inputs["Fac"])
-    low, middle, high = LOOK[tod][0]
+    low, middle, high = colors if colors and tod == "day" else LOOK[tod][0]
     ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[0].color = 0.04, s.srgb(low)
     ramp.color_ramp.elements[1].position, ramp.color_ramp.elements[1].color = 0.55, s.srgb(high)
     ramp.color_ramp.elements.new(0.22).color = s.srgb(middle)
@@ -260,7 +280,7 @@ GREENS = ("#2f8420", "#4fa226", "#78b32a")
 TIPS = ("#5cb52e", "#86cc34", "#b4dc3e")
 
 
-def grass_material():
+def grass_material(greens=GREENS, tips=TIPS):
     """From the ground's green at the foot to a light tip, lit as if it were the ground: that keeps
     a field of blades soft instead of noisy."""
     m = bpy.data.materials.new("meadow_grass")
@@ -279,8 +299,8 @@ def grass_material():
     link(tip.outputs["Fac"], curve.inputs[0])
     mix = new("ShaderNodeMix"); mix.data_type = "RGBA"
     link(curve.outputs[0], mix.inputs["Factor"])
-    link(meadow_green(nt, *GREENS), mix.inputs[6])
-    link(meadow_green(nt, *TIPS), mix.inputs[7])
+    link(meadow_green(nt, *greens), mix.inputs[6])
+    link(meadow_green(nt, *tips), mix.inputs[7])
     info, shade = new("ShaderNodeObjectInfo"), new("ShaderNodeMapRange")
     shade.inputs["To Min"].default_value, shade.inputs["To Max"].default_value = 0.82, 1.1
     link(info.outputs["Random"], shade.inputs["Value"])
@@ -289,6 +309,11 @@ def grass_material():
     link(shade.outputs[0], each.inputs["Scale"])
     link(each.outputs[0], bsdf.inputs["Base Color"])
     return m
+
+
+def bright_plants():
+    light_evenly("S_Flowers", "S_Bush_Leaves", "Flowers", "Leaves")
+    brighten("S_Flowers", 1.35, 2.2)  # painted rather dull
 
 
 def brighten(name, saturation, value):
@@ -310,7 +335,7 @@ def light_evenly(*names):
         nt.links.new(up.outputs[0], nt.nodes["Principled BSDF"].inputs["Normal"])
 
 
-def ground_material():
+def ground_material(greens=GREENS):
     m = bpy.data.materials.new("meadow_ground")
     m.use_nodes = True
     nt = m.node_tree
@@ -338,7 +363,7 @@ def ground_material():
     mix = new("ShaderNodeMix"); mix.data_type = "RGBA"
     link(grassy.outputs[0], mix.inputs["Factor"])
     link(earth.outputs[2], mix.inputs[6])
-    link(meadow_green(nt, *GREENS), mix.inputs[7])
+    link(meadow_green(nt, *greens), mix.inputs[7])
     link(mix.outputs[2], bsdf.inputs["Base Color"])
     return m
 
@@ -351,7 +376,7 @@ def scatter(name, model, keep, density, scales, y_range, sway=0.0, mat=None, cel
         bpy.data.objects.remove(area)
         return
     mesh = bpy.data.meshes[model]
-    if mat:
+    if mat and mesh.materials[:] != [mat]:
         mesh.materials.clear()
         mesh.materials.append(mat)
     copy = bpy.data.objects.new(name + "_model", mesh)
@@ -362,22 +387,42 @@ def scatter(name, model, keep, density, scales, y_range, sway=0.0, mat=None, cel
     area.visible_shadow = shadow
 
 
+KINDS = (("Flower_Pink", 1.35), ("Flower_Yellow", 1.35), ("Flower_Blue_Tall", 1.1), ("Tulips", 0.33), ("Flower_Purple", 1.35), ("Bells", 0.28))
+
+
+def flower_patches(patches, keep):
+    """One kind of flower in each patch (x, y)."""
+    for k, (model, size) in enumerate(KINDS):
+        mine = [(x, y, s._rng.uniform(0.7, 1.3)) for x, y in patches[k::len(KINDS)]]
+        scatter("flowers_" + model, model, lambda x, y: keep(x, y) and any(math.hypot(x - a, y - b) < r for a, b, r in mine),
+                5.5, (size * 0.8, size * 1.2), (-3, 22), 0.12)
+
+
 def shade_under(x, y, tall, wide):
     """A tree's shadow, cast by a plain shape the camera can't see: cut-out leaves cost far more."""
     o = s.sphere("shade", (x, y, height(x, y) + tall * 0.66), (wide, wide, tall * 0.26), None)
     o.visible_camera = False
 
 
-def cartoon(tod):
-    near, far = LOOK[tod][1]
+def cartoon_land(greens=None, mat=None):
     fine = steps(-14, 14, 0.25)
     xs = [-90, -60, -42, *steps(-32, -15, 1), *fine, *steps(15, 32, 1), 42, 60, 90]
-    land("ground", xs, [-40, -20, *steps(-8, 16, 0.25), *steps(17, 48, 1)], height, edges=True).data.materials.append(ground_material())
-    for name, y, tall, color in (("hills", 52, 8.5, near), ("far_hills", 75, 13, far)):
+    land("ground", xs, [-40, -20, *steps(-8, 16, 0.25), *steps(17, 48, 1)], height, edges=True).data.materials.append(mat or ground_material(greens or GREENS))
+
+
+def ridges(tod, size=1.0, back=0):
+    """Two rows of hills on the horizon, `back` further away than in the meadow."""
+    near, far = LOOK[tod][1]
+    for name, y, tall, color in (("hills", 52 + back, 8.5 * size, near), ("far_hills", 75 + back, 13 * size, far)):
         ridge = land(name, steps(-110, 110, 2), steps(y - 14, y + 14, 2),
                      lambda a, b: tall * (0.72 + 0.5 * noise.noise((a * 0.045, y, 0))) * math.cos((b - y) / 14 * math.pi / 2) ** 0.7 if abs(b - y) < 14 else -2)
         ridge.data.materials.append(s.material(name, color, rough=1.0))
         ridge.visible_shadow = False
+
+
+def cartoon(tod):
+    cartoon_land()
+    ridges(tod)
     clouds(tod)
 
     # grass: short on the stage so feet show, longer around it, wide tufts in the distance
@@ -387,17 +432,12 @@ def cartoon(tod):
     scatter("grass_near", "Grass_Large", lambda x, y: not on_stage(x, y) and clear(x, y), 11, (0.7, 1.15), (-7, 10), 0.13, blades)
     scatter("grass_far", "Grass_Large", clear, 5, (1.1, 1.7), (10, 30), 0.10, blades, cell=0.5)
 
-    light_evenly("S_Flowers", "S_Bush_Leaves", "Flowers", "Leaves")
-    brighten("S_Flowers", 1.35, 2.2)  # painted rather dull
+    bright_plants()
 
     # flowers: one kind per patch, most of them close enough to be seen well
     open_ground = lambda x, y: not on_stage(x, y) and path_edge(x, y) > 0.5
-    kinds = (("Flower_Pink", 1.35), ("Flower_Yellow", 1.35), ("Flower_Blue_Tall", 1.1), ("Tulips", 0.33), ("Flower_Purple", 1.35), ("Bells", 0.28))
     patches = [(-2.6, 3.9), (2.9, 3.9), (-3.5, 1.2), (3.5, 1.4), (-2.3, 6.4), (2.7, 6.6), *spots(20, (-2, 20), 2.2, open_ground)]
-    for k, (model, size) in enumerate(kinds):
-        mine = [(x, y, s._rng.uniform(0.7, 1.3)) for x, y in patches[k::len(kinds)]]
-        scatter("flowers_" + model, model, lambda x, y: open_ground(x, y) and any(math.hypot(x - a, y - b) < r for a, b, r in mine),
-                5.5, (size * 0.8, size * 1.2), (-3, 22), 0.12)
+    flower_patches(patches, open_ground)
     scatter("daisies", "Flower_Yellow", lambda x, y: path_edge(x, y) > 0.3, 0.5, (0.6, 0.9), (-5, 24), 0.12)
     scatter("clover", "Clover", open_ground, 0.25, (0.28, 0.4), (-2, 14), 0.08)
 
@@ -413,9 +453,7 @@ def cartoon(tod):
     trees = [(-5.0, 6.8, "Tree_2", 6.6), (5.6, 9.2, "Tree_1", 7.4), (-7.6, 13, "Birch_3", 6.8), (7.4, 15.5, "Tree_4", 6.0), (-4.6, 19, "Tree_3", 6.2)]
     for x, y in spots(11, (19, 42), 3.6, lambda x, y: abs(x - path_x(y)) > 2.6 and math.hypot(x + 4.6, y - 19) > 3):
         trees.append((x, y, s._rng.choice(("Tree_1", "Tree_2", "Tree_3", "Tree_4", "Tree_5", "Birch_1", "Birch_5")), s._rng.uniform(4.6, 6.6)))
-    for x, y, model, tall in trees:
-        place(model, x, y, tall, shadow=False)
-        shade_under(x, y, tall, tall * 0.24)
+    plant_trees(trees)
 
     bushes = [(-3.9, 7.6), (-6.2, 6.2), (4.5, 8.2), (6.5, 8.6), *spots(9, (6, 26), 2.5, lambda x, y: path_edge(x, y) > 1.2)]
     for i, (x, y) in enumerate(bushes):
@@ -425,6 +463,12 @@ def cartoon(tod):
     for x, y in spots(8, (4, 14), 1.5, lambda x, y: path_edge(x, y) > 0.9):
         place(s._rng.choice(("Fern", "Plant")), x, y, s._rng.uniform(0.4, 0.6), shadow=False)
     fence(1.15)
+
+
+def plant_trees(trees):
+    for x, y, model, tall in trees:
+        place(model, x, y, tall, shadow=False)
+        shade_under(x, y, tall, tall * 0.24)
 
 
 def fence(tall):
@@ -473,23 +517,41 @@ def coloured(name, suffix, color):
     return mesh.name
 
 
-def blocky(tod):
+def block_step():
+    return 1.0 if s._style == "minecraft" else 0.5
+
+
+def on_block_path(x, y):
+    return path_edge(x, y) < 0.15
+
+
+def put(model, x, y, tall, turn=None, shadow=True):
+    """One model standing in the middle of a tile."""
+    x, y = round(x), round(y)
+    quarter = s._rng.randint(0, 3) * math.pi / 2
+    return place(model, x, y, tall, z=level(x, y, block_step()) - 0.01, turn=quarter if s._style == "minecraft" and turn is None else turn, shadow=shadow)
+
+
+def block_land(tod, dark=False, colors=None):
+    """The tiles, and hills on the horizon. `dark`: the deeper greens of a forest. `colors`: for land
+    that isn't green, its two tops and its side; the hills are then left out."""
     mine = s._style == "minecraft"
-    step = 1.0 if mine else 0.5
+    step = block_step()
     repaint(BLOCKS if mine else PLASTIC)
-    grass_m = s.material("block_grass", "#4f9a28" if mine else "#43ad2a", rough=0.9)
-    light_m = s.material("block_grass_light", "#5ca830" if mine else "#58c034", rough=0.9)
-    side_m = s.material("block_dirt", "#80583a" if mine else "#a9714a", rough=0.9)
+    greens = (("#3a7a24", "#468a2a") if mine else ("#2f8f2c", "#3da336")) if dark else (("#4f9a28", "#5ca830") if mine else ("#43ad2a", "#58c034"))
+    greens = colors[:2] if colors else greens
+    grass_m = s.material("block_grass", greens[0], rough=0.9)
+    light_m = s.material("block_grass_light", greens[1], rough=0.9)
+    side_m = s.material("block_dirt", colors[2] if colors else "#80583a" if mine else "#a9714a", rough=0.9)
     path2_m = s.material("block_path_dark", "#94703a" if mine else "#c9964d", rough=0.9)
     path_m = s.material("block_path", "#a07c40" if mine else "#d9a960", rough=0.9)
-    on_path = lambda x, y: path_edge(x, y) < 0.15
 
     tops, lights_, sides, paths, paths2, studs = [], [], [], [], [], []
     for x in range(-34, 35):
         for y in range(-9, 46):
             z = level(x, y, step)
             cap = 0.25 if mine else 0.3
-            way = on_path(x, y) and y < 34
+            way = on_block_path(x, y) and y < 34
             pale = noise.noise((x * 0.13, y * 0.13, 9)) > 0.12
             ((paths2 if s._rng.random() < 0.3 else paths) if way else lights_ if pale else tops).append(((x, y, z - cap / 2), (1, 1, cap)))
             sides.append(((x, y, z - cap - 1.25), (1, 1, 2.5)))
@@ -500,6 +562,8 @@ def blocky(tod):
     for mat, tiles in ((light_m, [p for l, p in studs if l]), (grass_m, [p for l, p in studs if not l])):
         if tiles:
             s.place_studs(tiles, mat)
+    if colors:
+        return
     near, far = LOOK[tod][1]
     for k, (y, tall, color) in enumerate(((56, 9, near), (76, 14, far))):
         parts = []
@@ -507,14 +571,14 @@ def blocky(tod):
             h = max(2, round(tall * (0.75 + 0.55 * noise.noise((x * 0.05, y, 0)))))
             parts += [((x, y + i * 1.5, i + 0.5), (5, 12, 1)) for i in range(h)]
         s.boxes("hills", parts, s.material(f"hills_{k}", color, rough=1.0)).visible_shadow = False
+
+
+def blocky(tod):
+    mine = s._style == "minecraft"
+    block_land(tod)
     clouds(tod)
 
-    def put(model, x, y, tall, turn=None, shadow=True):
-        x, y = round(x), round(y)
-        quarter = s._rng.randint(0, 3) * math.pi / 2
-        return place(model, x, y, tall, z=level(x, y, step) - 0.01, turn=quarter if mine and turn is None else turn, shadow=shadow)
-
-    off_path = lambda x, y: not on_path(round(x), round(y))
+    off_path = lambda x, y: not on_block_path(round(x), round(y))
     around = lambda x, y: off_path(x, y) and not on_stage(x, y)
     oaks, birches = ["Flat_CommonTree_1", "Flat_CommonTree_2", "Flat_CommonTree_4"], ["Flat_BirchTree_1", "Flat_BirchTree_2"]
     trees = [(-7, 9, oaks[0], 5.0), (6, 9, oaks[1], 7.0), (-8, 13, birches[0], 7.0), (8, 16, oaks[2], 6.0), (-5, 19, "Flat_PineTree_3", 7.0)]
@@ -529,8 +593,14 @@ def blocky(tod):
     put("Flat_TreeStump", 4, 5, 0.7)
     put("Flat_WoodLog", -5, 4, 0.8, turn=math.pi / 2 if mine else 1.1)
 
-    flowers = ["Flat_Flowers", *(coloured("Flat_Flowers", f"_{i}", c) for i, c in enumerate(("#ff5d8f", "#ffffff", "#ff8a3c", "#b57bff")))]
     beds = [(-3, 4), (3, 4), (-3.6, 1.5), (3.6, 1.5), (-3, 7), (3, 7), *spots(14, (-2, 20), 2.4, around)]
+    block_plants(beds, around, off_path)
+    blocky_fence(block_step())
+
+
+def block_plants(beds, around, off_path, tufts=150, front=-5):
+    """Flowers in beds (x, y) where `around` allows, and tufts of grass where `off_path` does."""
+    flowers = ["Flat_Flowers", *(coloured("Flat_Flowers", f"_{i}", c) for i, c in enumerate(("#ff5d8f", "#ffffff", "#ff8a3c", "#b57bff")))]
     used = set()
     for i, (x, y) in enumerate(beds):
         for _ in range(7):
@@ -538,11 +608,10 @@ def blocky(tod):
             if (a, b) not in used and around(a, b):
                 used.add((a, b))
                 put(flowers[i % len(flowers)], a, b, 0.65, shadow=False)
-    for x, y in spots(150, (-5, 24), 0.9, off_path):
+    for x, y in spots(tufts, (front, 24), 0.9, off_path):
         if (round(x), round(y)) not in used:
             used.add((round(x), round(y)))
             put("Flat_Grass_Short", x, y, 0.28 if on_stage(x, y) else 0.45, shadow=False)
-    blocky_fence(step)
 
 
 def blocky_fence(step):

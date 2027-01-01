@@ -13,7 +13,8 @@ every name in that file, so a mismatch fails there).
 
 Trees, palms, cacti, rocks, bushes and mushrooms come from assets/props/nature.blend, buildings
 and cars from city.blend, furniture and park pieces from furniture.blend (see build_props.py).
-The meadow is in meadow.py, with its models in meadow.blend (see build_meadow.py).
+The green places are in meadow.py and green_places.py, with models in meadow.blend;
+the sea, desert, snow and sky in open_places.py, with open_places.blend (both: build_meadow.py).
 Everything else is primitives, procedural materials and a few geometry-node scatters, so
 every frame stays cheap enough for the render budget.
 
@@ -693,16 +694,6 @@ def lights(time_of_day="day", sun_color=None, sun_strength=None, fill=None):
     return sun
 
 
-def ground(color_a, color_b, size=80, hills=0.0):
-    """Big ground plane; optional gentle hills far behind the stage only."""
-    g = plane("ground", (0, 0, 0), (size, size), varied("ground", color_a, color_b), subdivisions=6 if hills else 0)
-    if hills:
-        # hills only in the distance: a second, displaced plane behind the stage
-        back = plane("hills", (0, 45, -0.5), (120, 50), varied("hills", color_a, color_b, scale=0.15), subdivisions=6)
-        displace(back, hills, 6.0)
-    return g
-
-
 def block_ground(top, side, extent=(-12, 12, -6, 22), raised=0.18, hills=True):
     """The ground of the blocky styles: 1 m tiles (minecraft) or a studded plastic plate (roblox),
     with a few raised blocks away from the stage and stepped hills on the horizon. `extent` is
@@ -760,32 +751,6 @@ def block_hills(color, y=42, height=5, color_b=None):
     boxes("hills", near, material("hills", color_b or color, rough=0.9))
 
 
-# Grass only covers the part of the ground the camera sees (about 36 m wide, from just
-# in front of the camera to 26 m back). Covering the whole 80 m ground would be ~5x the
-# blades for no visible gain, and blade count is the main render cost of grassy sets.
-GRASS_PATCH = ((0, 9, 0.005), (36, 34))
-
-
-def grass_patch(name, patch=None):
-    """A helper area above the ground: only the copies scattered on it render."""
-    loc, size = patch or GRASS_PATCH
-    return plane(name, loc, size, None)
-
-
-def grass(density=55, height=0.35, colors=("#4f9d3a", "#9ed36a"), sway=0.12, patch=None):
-    """Cartoon grass: thin 3-sided blades, scattered and swaying in the wind.
-    `patch` = ((x, y, z), (width, depth)) to limit it, e.g. so it stops at a river."""
-    blade = template(cone("blade", (0, 0, 0), (0.035, 0.035, height), random_tint("grass", *colors), verts=3, depth=1))
-    return scatter_on(grass_patch("grass_patch", patch), blade, density, (0.6, 1.4), sway=sway, sway_speed=0.6,
-                      seed=_rng.randint(0, 999), mask_stage=True, keep_surface=False)
-
-
-def flowers(density=1.0, colors=("#ff6fa8", "#ffd23f")):
-    head = template(ico("flower", (0, 0, 0), (0.08, 0.08, 0.06), random_tint("flower", *colors), subdivisions=1), lift=0.22)
-    return scatter_on(grass_patch("flower_patch"), head, density, (0.8, 1.3), sway=0.05,
-                      seed=_rng.randint(0, 999), mask_stage=True, keep_surface=False)
-
-
 def block_tree(x, y, kind, s, snow):
     trunk_m = material("trunk", "#7a4e2d", rough=0.9)
     shades = {"round": ("#3f8f3a", "#4aa34a", "#5bb04a"), "pine": ("#2f6f3f", "#357a46"), "palm": ("#4fa83d", "#63b84a")}[kind]
@@ -815,17 +780,6 @@ def block_tree(x, y, kind, s, snow):
                   material("leaves_snow", "#f4f8ff", rough=0.9), (x, y, trunk_h))
 
 
-def block_flowers(count=26, x_range=(-9, 9), y_range=(-4, 12)):
-    """Small flowers standing in the tiles of the blocky styles."""
-    stem_m = material("stem", "#3f8f3a", rough=0.9)
-    spots = [(round(x) + 0.5, round(y) + 0.5) for x, y in scatter_xy(count, x_range, y_range)]
-    boxes("stems", [((x, y, 0.14), (0.05, 0.05, 0.28)) for x, y in spots], stem_m)
-    for i, color in enumerate(("#ff5d8f", "#ffd23f", "#f4f4ff")):
-        heads = [((x, y, 0.33), (0.17, 0.17, 0.14)) for x, y in spots[i::3]]
-        if heads:
-            boxes("petals", heads, material("petals", color, rough=0.9))
-
-
 def tree(x, y, kind="round", scale=1.0, snow=False):
     """`kind` is round, pine or palm."""
     s = scale * _rng.uniform(0.8, 1.25)
@@ -838,10 +792,6 @@ def tree(x, y, kind="round", scale=1.0, snow=False):
     # CommonTree_4 is nearly bare and looks out of place
     names = [f"Pine_{i}" for i in range(1, 6)] if kind == "pine" else [f"CommonTree_{i}" for i in (1, 2, 3, 5)]
     prop(names, x, y, 5.5 * s, mat=snowy if snow else None)
-
-
-def bush(x, y, scale=1.0):
-    prop(["Bush_Common_Flowers"], x, y, 1.1 * scale * _rng.uniform(0.7, 1.3))
 
 
 def rock(x, y, scale=1.0, color="#8d8f96", sandy=False):
@@ -914,15 +864,6 @@ def water(name, loc, size, color="#2bb3c0", deep="#11607a", waves=0.25, choppy=0
     return o
 
 
-def stage_disc(color_a, color_b, radius=4.0, height=0.0):
-    """A flat island/raft/cloud top for sets without solid ground (ocean, sky)."""
-    if _style == "roblox":
-        place_studs([(x, y, height) for x in range(-4, 5) for y in range(-2, 4) if (x / radius) ** 2 + ((y - 0.5) / radius / 0.75) ** 2 < 0.8],
-                    material("stage_studs", color_b))
-    d = cylinder("stage", (0, 0.5, height - 0.4), (radius, radius * 0.75, 0.8), varied("stage", color_a, color_b), verts=32)
-    return d
-
-
 # ---------------------------------------------------------------------------
 # the sets
 # ---------------------------------------------------------------------------
@@ -933,108 +874,28 @@ def meadow(tod):
 
 
 def forest(tod):
-    world_sky(tod)
-    lights(tod, sun_strength=LIGHT[tod][2] * 0.8)
-    if _blocky:
-        block_ground("#4f8f34", "#6b4a2b", hills=False)
-        block_flowers(12)
-    else:
-        g = ground("#3f7d2f", "#6a9f43", hills=1.5)
-        grass(density=40, colors=("#3d7d2c", "#6fae4a"))
-    for x, y in scatter_xy(26, (-20, 20), (3, 30)):
-        tree(x, y, kind=_rng.choice(["round", "pine", "pine"]))
-    for x, y in scatter_xy(8, (-8, 8), (-2, 8)):
-        prop(["Mushroom_Common"], x, y, _rng.uniform(0.35, 0.6))
-    if not _blocky:
-        for x, y in scatter_xy(7, (-12, 12), (3, 14)):
-            bush(x, y)
-    log = cylinder("log", (-5.5, 3.5, 0.3), (0.3, 0.3, 2.6), material("log", "#6b4226"))
-    log.rotation_euler = (0, math.radians(90), math.radians(20))
-    if tod == "night":
-        fireflies()
+    import green_places
+    green_places.forest(tod)
 
 
 def riverbank(tod):
-    world_sky(tod)
-    lights(tod)
-    if _blocky:
-        block_ground("#5fae3b", "#7a5230", extent=(-12, 12, -6, 3))
-    else:
-        g = ground("#5aa83f", "#86c95a")
-        grass(density=45, patch=((0, -1, 0.005), (36, 10)))
-    # the river runs left-right just behind the actors
-    water("river", (0, 9.5, 0.05), (80, 10), waves=0.12, choppy=0.3, resolution=6)
-    plane("far_bank", (0, 34, 0.06), (120, 30), varied("far_bank", "#5aa83f", "#86c95a"))
-    reed = template(cone("reed", (0, 0, 0), (0.03, 0.03, 1.0), random_tint("reed", "#5d8b3a", "#a3b85a"), verts=3))
-    bank = plane("reed_bank", (0, 4.4, 0.01), (40, 0.8), material("bank_mud", "#6e5a3a"))
-    scatter_on(bank, reed, 6, (0.7, 1.5), sway=0.18, seed=3)
-    log = cylinder("log", (4.2, 3.6, 0.25), (0.28, 0.28, 2.2), material("log", "#6b4226"))
-    log.rotation_euler = (0, math.radians(90), math.radians(-15))
-    for x, y in scatter_xy(8, (-14, 14), (2.5, 5)):
-        rock(x, y, 0.5)
-    if not _blocky:
-        for x, y in ((-5.5, 3.2), (6.8, 2.6)):
-            bush(x, y)
-    for x, y in scatter_xy(7, (-25, 25), (16, 34)):
-        tree(x, y)
+    import green_places
+    green_places.riverbank(tod)
 
 
 def lake(tod):
-    world_sky(tod)
-    lights(tod)
-    if _blocky:
-        block_ground("#5fae3b", "#7a5230", extent=(-12, 12, -6, 3))
-    else:
-        g = ground("#5aa83f", "#86c95a")
-        grass(density=45, patch=((0, -0.5, 0.005), (36, 11)))
-    water("lake", (0, 22, 0.05), (90, 36), waves=0.18, choppy=0.4, resolution=7)
-    if _blocky:
-        block_hills("#4f8f34", y=46, height=9)
-    else:
-        hills = plane("far_hills", (0, 55, -1.0), (160, 30), varied("far_hills", "#3f7d2f", "#6a9f43", scale=0.1), subdivisions=6)
-        displace(hills, 9.0, 8.0)
-    for x, y in scatter_xy(6, (-16, 16), (2, 4)):
-        rock(x, y, 0.5)
-    for x in (-9, 8.5):
-        tree(x, 1.5)
-    if not _blocky:
-        for x, y in ((-5.5, 2.8), (5.8, 3.2)):
-            bush(x, y)
-    if tod != "night":
-        drifting_clouds(4, (14, 20), (60, 80), 0.3)
+    import green_places
+    green_places.lake(tod)
 
 
 def ocean(tod):
-    world_sky(tod)
-    lights(tod)
-    water("sea", (0, 0, -0.25), (120, 120), waves=0.5, choppy=0.9, resolution=7)
-    stage_disc("#e8d28b", "#f5e6b3", radius=4.5)  # small sand island
-    tree(-3.2, 2.2, kind="palm", scale=0.9)
-    for i in range(5):
-        a = _rng.uniform(0, math.tau)
-        rock(math.cos(a) * 4.2, 0.5 + math.sin(a) * 3.2, 0.35, color="#a88f6a", sandy=True)
-    if tod != "night":
-        drifting_clouds(6, (12, 20), (40, 80), 0.5)
+    import open_places
+    open_places.ocean(tod)
 
 
 def beach(tod):
-    world_sky(tod)
-    lights(tod)
-    if _blocky:
-        block_ground("#f0dfae", "#dcc68c", extent=(-14, 14, -6, 8), raised=0.03)
-    else:
-        sand = plane("sand", (0, -2, 0), (80, 22), varied("sand", "#ecd9a0", "#f8ecc6", scale=0.6))
-    water("sea", (0, 30, -0.05), (120, 50), waves=0.35, choppy=0.8, resolution=7)
-    foam = plane("foam", (0, 8.6, 0.01), (80, 0.8), material("foam", "#ffffff", rough=0.4, alpha=0.7))
-    linear_keys(foam, "location", 8.6, 9.2, index=1)
-    # the first two stand inside the 9:16 crop, behind the actors
-    for x, y in ((-2.7, 7.4), (3.3, 6.4), (-6.5, 5), (7, 7), (-11, 8), (12, 8.5)):
-        tree(x, y, kind="palm")
-    shell_m = random_tint("shell", "#ffb4a2", "#ffe5d9")
-    for x, y in scatter_xy(14, (-10, 10), (-5, 6)):
-        ico("shell", (x, y, 0.04), (0.12, 0.09, 0.05), shell_m, subdivisions=1)
-    if tod != "night":
-        drifting_clouds(5, (12, 20), (50, 80), 0.4)
+    import open_places
+    open_places.beach(tod)
 
 
 def underwater(tod):
@@ -1124,65 +985,18 @@ def underwater(tod):
 
 
 def sky(tod):
-    world_sky(tod)
-    lights(tod)
-    cloud_m = material("cloud", "#ffffff", rough=1.0)
-    # the actors stand on a big flat-topped cloud
-    stage = stage_disc("#ffffff", "#eef3ff", radius=4.5)
-    stage.data.materials.clear()
-    stage.data.materials.append(cloud_m)
-    for a in range(10):
-        ang = a / 10 * math.tau
-        sphere("stage_puff", (math.cos(ang) * 4.2, 0.5 + math.sin(ang) * 3.2, -0.35), (1.1, 1.0, 0.7), cloud_m, segments=14)
-    # a sea of clouds far below, so nothing under the stage is empty
-    cloud_sea = plane("cloud_sea", (0, 30, -9), (300, 200), varied("cloud_sea", "#e9f0ff", "#ffffff", scale=0.08, rough=1.0), subdivisions=6)
-    displace(cloud_sea, 3.0, 4.0)
-    for x, y in scatter_xy(18, (-40, 40), (5, 90), keep_clear=False):
-        cloud(x, y, -7.5, _rng.uniform(2.5, 4.5), cloud_m)
-    drifting_clouds(10, (-4, 8), (8, 70), 0.8)
-    # wind streaks rushing past
-    streak = template(cube("streak", (0, 0, 0), (1.6, 0.02, 0.02), emissive("streak", "#ffffff", 1.2)), base_at_zero=False)
-    drifting("wind", streak, 40, (-20, 2, -2), (20, 20, 10), (6, 0, 0), seed=9)
+    import open_places
+    open_places.sky(tod)
 
 
 def desert(tod):
-    world_sky(tod)
-    lights(tod, sun_color="#ffe2b0" if tod == "day" else None, sun_strength=LIGHT[tod][2] * 1.15)
-    if _blocky:
-        block_ground("#e8c77d", "#c9a35a", raised=0.08)
-    else:
-        g = plane("sand", (0, 0, 0), (80, 80), varied("sand", "#e3bf74", "#f2d79b", scale=0.25))
-        dunes = plane("dunes", (0, 40, -0.4), (160, 50), varied("dunes", "#d8ad5c", "#f0cf8a", scale=0.12), subdivisions=6)
-        displace(dunes, 6.0, 7.0)
-    cactus_m = material("cactus", "#4f9d5a", rough=0.6)
-    for x, y in scatter_xy(12, (-14, 14), (3, 20)):
-        h = _rng.uniform(1.4, 2.6)
-        if not _blocky:
-            prop([f"Cactus_{i}" for i in range(1, 8)], x, y, h)
-            continue
-        cylinder("cactus", (x, y, h / 2), (0.28, 0.28, h), cactus_m)
-        sphere("cactus_top", (x, y, h), (0.28, 0.28, 0.28), cactus_m)
-        for side in (-1, 1):
-            if _rng.random() < 0.7:
-                arm_h = h * _rng.uniform(0.4, 0.6)
-                cylinder("cactus_arm", (x + side * 0.45, y, arm_h + 0.3), (0.17, 0.17, 0.7), cactus_m)
-    for x, y in scatter_xy(10, (-14, 14), (-3, 14)):
-        rock(x, y, 0.6, color="#b5835a", sandy=True)
+    import open_places
+    open_places.desert(tod)
 
 
 def snow(tod):
-    world_sky(tod)
-    lights(tod, sun_color="#eef6ff" if tod == "day" else None)
-    if _blocky:
-        block_ground("#f4f8ff", "#cfd9e6", raised=0.12)
-    else:
-        g = plane("snow", (0, 0, 0), (80, 80), varied("snow", "#e6eef8", "#ffffff", scale=0.3, rough=0.6))
-        hills = plane("snow_hills", (0, 45, -0.5), (160, 50), varied("snow_hills", "#dde7f3", "#ffffff", scale=0.12), subdivisions=6)
-        displace(hills, 7.0, 7.0)
-    for x, y in scatter_xy(14, (-20, 20), (4, 28)):
-        tree(x, y, kind="pine", snow=True)
-    flake = template(ico("flake", (0, 0, 0), (0.035, 0.035, 0.035), emissive("flake", "#ffffff", 1.5), subdivisions=1), base_at_zero=False)
-    drifting("snowfall", flake, 900, (-10, -1.5, 0), (10, 16, 9), (0.2, 0, -1.0), wobble=0.6, seed=4)
+    import open_places
+    open_places.snow(tod)
 
 
 def block_cave(color_a, color_b):
@@ -1707,16 +1521,8 @@ def office(tod):
 
 
 def park(tod):
-    world_sky(tod)
-    lights(tod)
-    if _blocky:
-        block_ground("#5fae3b", "#7a5230", raised=0.0)
-        block_flowers(20, y_range=(-5, 1))
-    else:
-        ground("#5aa83f", "#86c95a", hills=2.0)
-        # grass on the lawn in front of the path and behind it
-        grass(density=40, patch=((0, -2.6, 0.005), (22, 9)))
-        grass(density=26, patch=((0, 15.5, 0.005), (36, 17)))
+    import green_places
+    green_places.park(tod)  # lawn, flowers, trees and sky
     path = tiled(varied("path", "#cbb490", "#dcc7a4", scale=0.6), "#a8906c", (0.9, 0.6), 0.015, offset=0.5)
     plane("path", (0, 4.5, 0.055 if _style == "roblox" else 0.012), (90, 4.6), path)  # above the studs
     furnish("Park_Fountain", -0.1, height=3.4, y=9.0, centre=True, recolour={"Fountain1": material("fountain", "#c9c4b8", rough=0.8)})
@@ -1736,12 +1542,7 @@ def park(tod):
     furnish("Park_BirdHouse", -3.3, height=2.3, y=7.0)
     for x, y in ((3.4, 8.2), (2.6, 9.6), (-3.0, 9.4), (6.4, 8.0), (-7.5, 7.8)):
         furnish("Park_Flowers", x, height=_rng.uniform(0.6, 0.85), y=y, turn=_rng.uniform(0, 360), centre=True)
-    for x, y in ((-7, 13), (1.2, 15), (3.6, 21), (-3.8, 18), (11.5, 14), (-13, 17), (15, 20), (-9, 24)):
-        tree(x + _rng.uniform(-0.8, 0.8), y, scale=1.15)
-    if tod != "night":
-        drifting_clouds(5, (12, 18), (40, 60), 0.4)
-    else:
-        fireflies()
+    green_places.m.flying(tod)
 
 
 def space(tod):
@@ -1768,11 +1569,6 @@ def space(tod):
     fill.data.size = 8
     fill.data.color = srgb("#9db4ff")[:3]
     fill.rotation_euler = (math.radians(55), 0, math.radians(-30))
-
-
-def fireflies():
-    fly = template(ico("firefly", (0, 0, 0), (0.04, 0.04, 0.04), emissive("firefly", "#fff3a0", 8.0), subdivisions=1), base_at_zero=False)
-    drifting("fireflies", fly, 60, (-9, -3, 0.3), (9, 14, 3), (0.15, 0.1, 0.05), wobble=1.2, seed=6)
 
 
 SETTINGS = {
