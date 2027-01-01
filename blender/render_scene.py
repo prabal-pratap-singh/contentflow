@@ -6,7 +6,7 @@ Render one scene from a SceneSpec JSON (written by src/services/renderers/render
 Builds the scene's set (spec.setting + spec.timeOfDay, see sets.py), imports each actor's GLB,
 plays the requested animation clip (falls back to a procedural motion if the model has no
 matching clip), animates the camera and renders an H.264 MP4 with EEVEE. Targets Blender 4.x.
-Actors stay inside the centre 9:16 band of the square frame so platform crops never cut them.
+Actors stay inside the centre 9:16 band, which is all that is rendered by default.
 """
 import json
 import math
@@ -33,7 +33,10 @@ for engine in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
         break
     except TypeError:
         continue
-scene.render.resolution_x = scene.render.resolution_y = int(spec["size"])
+# `size` is the height. The view is set by the longer side, so a narrower picture shows exactly
+# the middle of the square one.
+scene.render.resolution_x = int(spec.get("width", spec["size"]))
+scene.render.resolution_y = int(spec["size"])
 scene.render.resolution_percentage = 100
 scene.render.fps = fps
 scene.frame_start, scene.frame_end = 1, frames
@@ -51,7 +54,7 @@ try:
 except TypeError:
     pass  # look not available with this view transform
 # Punchy darkens the picture. Sunlit sets need little correction, dark ones need more.
-if spec.get("setting") in ("indoor-room", "cave", "space", "underwater"):
+if spec.get("setting") in ("indoor-room", "kitchen", "bedroom", "office", "cave", "space", "underwater"):
     scene.view_settings.exposure = 0.7
 else:
     scene.view_settings.exposure = {"day": 0.15, "sunset": 0.4, "night": 2.2}.get(spec.get("timeOfDay"), 0.15)
@@ -91,6 +94,9 @@ actor_objects = []  # every imported object, for the rim light and camera framin
 
 
 SWIMMER_LENGTH, SWIMMER_HEIGHT, SWIMMER_TURN = 2.2, 1.3, 55
+FLAT_TILT = 50  # rays: show their back instead of their edge
+MAX_WIDTH = 2.6
+swimmers = set()  # holders of actors that swim
 
 
 def is_swimmer(actions):
@@ -133,13 +139,20 @@ def import_actor(actor):
         low, high = min(p.z for p in pts), max(p.z for p in pts)
         if is_swimmer(actions):
             # fish are long rather than tall, and hang in the water instead of standing
-            length = max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3))
+            swimmers.add(holder)
+            size = sorted(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(2))
+            length = max(size[1], high - low)
             scale = SWIMMER_LENGTH / max(length, 1e-3)
+            if high - low < 0.35 * size[0]:
+                holder.rotation_mode = "ZYX"  # turn first, then tilt towards the camera
+                holder.rotation_euler.x = math.radians(FLAT_TILT)
             ground = SWIMMER_HEIGHT - (low + high) / 2 * scale
             # half turned, towards the middle: a fish seen head-on is hard to recognise
             holder.rotation_euler.z = math.radians(-SWIMMER_TURN if actor["position"]["x"] > 0 else SWIMMER_TURN)
         else:
-            scale = 2.0 / max(high - low, 1e-3)
+            # low, wide ones (a spider) are limited by their width instead
+            wide = max(p.x for p in pts) - min(p.x for p in pts)
+            scale = min(2.0 / max(high - low, 1e-3), MAX_WIDTH / max(wide, 1e-3))
             ground = -low * scale
         holder.scale = [scale] * 3
     holder.location = (actor["position"]["x"] * STAGE_HALF_WIDTH, actor["position"]["z"] * 2.0, ground)
@@ -213,6 +226,12 @@ def procedural(holder, action):
         holder.keyframe_insert("rotation_euler", frame=f)
 
 
+def ancestors(o):
+    while o.parent:
+        o = o.parent
+        yield o
+
+
 def bounds(objects):
     """Corners of the objects' bounds, sampled over the scene so gestures and steps count too."""
     points = []
@@ -222,7 +241,11 @@ def bounds(objects):
         for o in objects:
             if o.type == "MESH":
                 e = o.evaluated_get(deps)
-                points += [e.matrix_world @ Vector(c) for c in e.bound_box]
+                corners = e.bound_box
+                if o.find_armature() and any(p in swimmers for p in ancestors(o)):
+                    # turned sideways, a long body's box is much wider than the body itself
+                    corners = [v.co for v in e.data.vertices]
+                points += [e.matrix_world @ Vector(c) for c in corners]
     scene.frame_set(1)
     return points
 
@@ -231,12 +254,26 @@ GAP = 0.15  # space between neighbours
 
 
 def spread(cast):
-    """Move actors apart, keeping their order, when they'd overlap at their planned positions."""
-    spans = []
+    """Move actors apart, keeping their order, when they'd overlap at their planned positions.
+    Long, low swimmers are stacked instead."""
+    spans, heights = [], []
     for holder, objects in cast:
-        xs = [p.x for p in bounds(objects)] or [holder.location.x]
+        points = bounds(objects)
+        xs = [p.x for p in points] or [holder.location.x]
+        zs = [p.z for p in points] or [0.0]
+        heights.append(max(zs) - min(zs))
         spans.append((holder, min(xs), max(xs)))
     spans.sort(key=lambda s: s[0].location.x)
+    step = max(heights, default=0.0) + 0.1
+    if len(spans) > 1 and all(holder in swimmers for holder, _, _ in spans) and step <= 1.7:
+        # long, low swimmers go above and below each other: side by side they'd fill the
+        # width and end up tiny
+        for i, (holder, lo, hi) in enumerate(spans):
+            holder.location.x += (i - (len(spans) - 1) / 2) * (hi - lo) * 0.55 - (lo + hi) / 2
+            # the lower ones stay clear of the sea floor
+            low = max(SWIMMER_HEIGHT - step / 2, step / 2 + 0.2)
+            holder.location.z += low - SWIMMER_HEIGHT + (step if i % 2 else 0)
+        return
     if all(b[1] - a[2] >= GAP for a, b in zip(spans, spans[1:])):
         return
     x = -(sum(hi - lo for _, lo, hi in spans) + GAP * (len(spans) - 1)) / 2
@@ -339,6 +376,10 @@ elif move in ("pan-left", "pan-right"):
     for o in (rig, target):
         o.location.x = -PAN * s; o.keyframe_insert("location", frame=1)
         o.location.x = PAN * s; o.keyframe_insert("location", frame=frames)
+
+# Blender's default shadow maps are finer than the picture can show
+for light in bpy.data.lights:
+    light.shadow_maximum_resolution = 0.004
 
 bpy.ops.render.render(animation=True)
 print("rendered", spec["out"])

@@ -2,7 +2,7 @@
  * Blender smoke test: renders a short clip for every set (and every character style),
  * then saves a contact sheet (one still per case) and a timing report.
  *
- *   npm run blender:smoke                        quick check of every case: 480px, 1 second
+ *   npm run blender:smoke                        quick check of every case: 640px high, 1 second
  *   npm run blender:smoke -- --timing            full-size timing: seconds per frame and the
  *                                                estimated render time of a 45 s video vs the budget
  *   npm run blender:smoke -- --only sky,beach    run only the cases whose name is listed
@@ -53,6 +53,9 @@ function allCases(): Case[] {
 /** A 45 s video at 30 fps: what the budget is measured against. */
 const TYPICAL_VIDEO_SECONDS = 45;
 const SCENES_PER_VIDEO = 6;
+/** Contact sheet cells; also the size of a quick render. */
+const CELL_W = 360;
+const CELL_H = 640;
 
 interface Options {
   cases: Case[];
@@ -109,6 +112,7 @@ function sceneSpec(c: Case, modelPath: string, size: number, frames: number, fps
     durationSec: frames / fps,
     fps,
     size,
+    width: Math.round((size * config.render.masterWidth) / config.render.masterSize / 2) * 2,
     actors: [
       { name: 'A', modelPath, action: 'walk', position: { x: -0.35, z: 0.5 } },
       { name: 'B', modelPath, action: 'talk', position: { x: 0.35, z: 0.5 } },
@@ -130,7 +134,7 @@ async function renderScene(spec: SceneSpec, out: string) {
 }
 
 async function grabStill(video: string, png: string) {
-  await ffmpeg(['-sseof', '-0.2', '-i', video, '-frames:v', '1', '-vf', 'scale=480:480', png]);
+  await ffmpeg(['-sseof', '-0.2', '-i', video, '-frames:v', '1', '-vf', `scale=${CELL_W}:${CELL_H}:force_original_aspect_ratio=decrease,pad=${CELL_W}:${CELL_H}:-1:-1`, png]);
   return png;
 }
 
@@ -154,7 +158,7 @@ async function runCase(c: Case, model: string, root: string, opts: Options): Pro
       result.still = await grabStill(join(dir, 'frames-11.mp4'), join(dir, 'still.png'));
     } else {
       const video = join(dir, 'scene.mp4');
-      result.renderSeconds = await renderScene(sceneSpec(c, model, 480, fps, fps), video);
+      result.renderSeconds = await renderScene(sceneSpec(c, model, CELL_H, fps, fps), video);
       result.still = await grabStill(video, join(dir, 'still.png'));
     }
     result.ok = true;
@@ -164,23 +168,23 @@ async function runCase(c: Case, model: string, root: string, opts: Options): Pro
   return result;
 }
 
-/** A grid of labelled stills, 6 per row. */
+/** A grid of labelled stills, 8 per row. */
 async function contactSheet(results: CaseResult[], root: string) {
   const stills = results.filter((r) => r.still);
   if (!stills.length) return undefined;
-  const perRow = Math.min(6, stills.length);
+  const perRow = Math.min(8, stills.length);
   const labels = await hasFilter('drawtext');
   const inputs = stills.flatMap((r) => ['-i', r.still!]);
   const cells = stills.map((r, i) => {
     const label = labels ? `,drawtext=text='${r.name}':fontcolor=white:fontsize=26:box=1:boxcolor=black@0.55:x=10:y=10` : '';
-    return `[${i}:v]scale=480:480${label}[c${i}]`;
+    return `[${i}:v]scale=${CELL_W}:${CELL_H}${label}[c${i}]`;
   });
   // pad the last row with black cells so xstack gets a full grid
   const rows = Math.ceil(stills.length / perRow);
   const total = rows * perRow;
-  const pads = Array.from({ length: total - stills.length }, (_, k) => `color=c=black:s=480x480:d=1[p${k}]`);
+  const pads = Array.from({ length: total - stills.length }, (_, k) => `color=c=black:s=${CELL_W}x${CELL_H}:d=1[p${k}]`);
   const labelsIn = [...stills.map((_, i) => `[c${i}]`), ...pads.map((_, k) => `[p${k}]`)];
-  const layout = labelsIn.map((_, i) => `${(i % perRow) * 480}_${Math.floor(i / perRow) * 480}`).join('|');
+  const layout = labelsIn.map((_, i) => `${(i % perRow) * CELL_W}_${Math.floor(i / perRow) * CELL_H}`).join('|');
   const grid = total === 1 ? `[c0]copy[out]` : `${labelsIn.join('')}xstack=inputs=${total}:layout=${layout}[out]`;
   const out = join(root, 'contact.png');
   await ffmpeg([...inputs, '-filter_complex', [...cells, ...pads, grid].join(';'), '-map', '[out]', '-frames:v', '1', out]);
@@ -190,7 +194,7 @@ async function contactSheet(results: CaseResult[], root: string) {
 function report(results: CaseResult[], opts: Options, sheet: string | undefined) {
   const budget = config.render.budgetMinutes;
   const lines = [
-    `# Blender smoke test (${opts.timing ? `timing at ${config.render.masterSize}px` : 'quick, 480px'})`,
+    `# Blender smoke test (${opts.timing ? `timing at ${config.render.masterWidth}x${config.render.masterSize}` : `quick, ${CELL_H}px high`})`,
     '',
     `Blender: ${config.render.blenderBin}`,
     sheet ? `Contact sheet: ${sheet}` : 'Contact sheet: none (no case rendered)',

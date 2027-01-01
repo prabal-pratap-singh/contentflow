@@ -49,6 +49,9 @@ function llmIsReady(provider: LlmProvider) {
   return true;
 }
 
+/** Height of the rendered picture, in px. */
+const masterSize = num('RENDER_MASTER_SIZE', 1920);
+
 export const config = {
   /** Defaults to on when the chosen LLM has no API key, so a fresh checkout runs offline. */
   dryRun: bool('DRY_RUN', !llmIsReady(llmProvider)),
@@ -104,8 +107,13 @@ export const config = {
     /** blender | ai | mock — first available wins in this order unless forced. */
     preferred: env('RENDERER', 'blender'),
     fps: num('RENDER_FPS', 30),
-    /** Square master so both 9:16 and 16:9 can be cropped without re-rendering. */
-    masterSize: num('RENDER_MASTER_SIZE', 1920),
+    /** Height of the rendered picture. */
+    masterSize,
+    /**
+     * Its width. Default 9:16, all that Shorts and Reels use. Set it equal to the height for a
+     * square master that can also be cropped to 16:9, at about 1.5x the render time.
+     */
+    masterWidth: num('RENDER_MASTER_WIDTH', Math.round((masterSize * 9) / 32) * 2),
     /** Target render time for one ~45 s video, in minutes. The smoke test (`npm run blender:smoke -- --timing`) checks against it. */
     budgetMinutes: num('RENDER_BUDGET_MINUTES', 30),
     aiVideo: { endpoint: env('AI_VIDEO_ENDPOINT'), apiKey: env('AI_VIDEO_API_KEY') },

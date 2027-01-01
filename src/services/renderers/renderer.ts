@@ -17,7 +17,9 @@ export interface SceneSpec {
   style: ModelStyle;
   durationSec: number;
   fps: number;
-  size: number; // square master edge in px
+  size: number; // height in px
+  /** Width in px. Missing → square. */
+  width?: number;
   actors: SceneActor[];
   environment: string;
   /** Which Blender set to build (src/policies/sceneSettings.ts). Missing → meadow. */
@@ -71,7 +73,7 @@ export class AIVideoRenderer implements SceneRenderer {
     const headers = { authorization: `Bearer ${this.opts.apiKey}`, 'content-type': 'application/json' };
     const res = await fetch(this.opts.endpoint, {
       method: 'POST', headers,
-      body: JSON.stringify({ prompt: spec.prompt, duration: Math.ceil(spec.durationSec), aspect_ratio: '1:1', reference_images: spec.referenceImages ?? [] }),
+      body: JSON.stringify({ prompt: spec.prompt, duration: Math.ceil(spec.durationSec), aspect_ratio: (spec.width ?? spec.size) < spec.size ? '9:16' : '1:1', reference_images: spec.referenceImages ?? [] }),
     });
     if (!res.ok) throw new Error(`ai-video submit ${res.status}: ${await res.text()}`);
     const { id } = (await res.json()) as { id: string };
@@ -84,7 +86,7 @@ export class AIVideoRenderer implements SceneRenderer {
         await mkdir(dirname(outPath), { recursive: true });
         await writeFile(raw, Buffer.from(await (await fetch(s.video_url)).arrayBuffer()));
         // normalise to master size / fps / exact duration
-        await ffmpeg(['-i', raw, '-vf', `scale=${spec.size}:${spec.size}:force_original_aspect_ratio=increase,crop=${spec.size}:${spec.size},fps=${spec.fps},tpad=stop_mode=clone:stop_duration=${spec.durationSec}`, '-t', String(spec.durationSec), '-an', ...INTERMEDIATE_X264, outPath]);
+        await ffmpeg(['-i', raw, '-vf', `scale=${spec.width ?? spec.size}:${spec.size}:force_original_aspect_ratio=increase,crop=${spec.width ?? spec.size}:${spec.size},fps=${spec.fps},tpad=stop_mode=clone:stop_duration=${spec.durationSec}`, '-t', String(spec.durationSec), '-an', ...INTERMEDIATE_X264, outPath]);
         return;
       }
     }
@@ -110,16 +112,18 @@ export class MockRenderer implements SceneRenderer {
     const [a, b] = STYLE_COLORS[spec.style];
     const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, '’').replace(/:/g, '\\:').replace(/%/g, '\\%').replace(/,/g, '\\,');
     const cast = spec.actors.map((x) => `${x.name} (${x.action})`).join('  ·  ') || 'no characters';
+    const text = Math.min(spec.size, (spec.width ?? spec.size) * 1.4); // so long lines fit a narrow frame
     const lines = [
-      `drawtext=text='${esc(`${spec.style.toUpperCase()} · ${spec.sceneId}`)}':fontcolor=white:fontsize=${spec.size / 18}:x=(w-tw)/2:y=h*0.30`,
-      `drawtext=text='${esc(cast)}':fontcolor=white:fontsize=${spec.size / 34}:x=(w-tw)/2:y=h*0.45`,
-      `drawtext=text='${esc((spec.onScreenText ?? spec.camera).slice(0, 40))}':fontcolor=yellow:fontsize=${spec.size / 26}:x=(w-tw)/2:y=h*0.58`,
+      `drawtext=text='${esc(`${spec.style.toUpperCase()} · ${spec.sceneId}`)}':fontcolor=white:fontsize=${text / 18}:x=(w-tw)/2:y=h*0.30`,
+      `drawtext=text='${esc(cast)}':fontcolor=white:fontsize=${text / 34}:x=(w-tw)/2:y=h*0.45`,
+      `drawtext=text='${esc((spec.onScreenText ?? spec.camera).slice(0, 40))}':fontcolor=yellow:fontsize=${text / 26}:x=(w-tw)/2:y=h*0.58`,
     ];
     // moving box = "camera motion" so frame-diff / black checks behave like real footage.
     // overlay (not drawbox) because only overlay re-evaluates x/y per frame with t = time.
-    const box = Math.round(spec.size / 6);
+    const width = spec.width ?? spec.size;
+    const box = Math.round(width / 6);
     const src = [
-      `color=c=${a}:s=${spec.size}x${spec.size}:r=${spec.fps}:d=${spec.durationSec}[bg]`,
+      `color=c=${a}:s=${width}x${spec.size}:r=${spec.fps}:d=${spec.durationSec}[bg]`,
       `color=c=${b}:s=${box}x${box}:r=${spec.fps}:d=${spec.durationSec}[box]`,
       `[bg][box]overlay=x='(W-w)/2+(W/6)*sin(t)':y='H*0.70':shortest=1`,
     ].join(';');

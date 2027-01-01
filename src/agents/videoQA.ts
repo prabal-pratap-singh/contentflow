@@ -24,8 +24,8 @@ export class VideoQAAgent implements Agent<Input, QAReport> {
     const add = (name: string, passed: boolean, detail: string) => checks.push({ name, passed, detail });
 
     const info = await probe(final.path);
-    const size = ctx.config.render.masterSize;
-    add('resolution', info.width === size && info.height === size, `${info.width}x${info.height} (want ${size}x${size})`);
+    const { masterWidth: width, masterSize: height } = ctx.config.render;
+    add('resolution', info.width === width && info.height === height, `${info.width}x${info.height} (want ${width}x${height})`);
     const expected = script.scenes.reduce((t, s) => t + s.durationSec, 0);
     const durOk = Math.abs(info.durationSec - expected) < 0.75;
     add('duration', durOk, `${info.durationSec.toFixed(2)}s vs script ${expected.toFixed(2)}s`);

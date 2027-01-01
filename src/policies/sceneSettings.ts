@@ -15,13 +15,18 @@ export const SCENE_SETTINGS = {
   desert: 'sand dunes, cacti and rocks under strong sun; heat, dry places, survival',
   snow: 'snowy ground and pine trees with falling snow; winter, cold, polar animals',
   cave: 'dark cave with stalactites, glowing crystals and floating dust; mystery, underground, hidden things',
-  'indoor-room': 'cosy room with a window, bookshelf, table and lamp; explaining, studying, home life',
+  'city-street': 'town pavement with cars driving past, colourful shops and houses, street lamps; city life, traffic, errands, meeting people',
+  park: 'town park with a fountain, benches, flowers, trees and a gazebo; walks, playing, meeting friends, relaxing',
+  'indoor-room': 'cosy living room with a sofa, fireplace, window and plants; home life, family, talking, explaining',
+  kitchen: 'bright kitchen with a stove, fridge, sink and cupboards; cooking, food, healthy eating, chores',
+  bedroom: 'bedroom with a bed, window, bedside lamp, guitar and football; sleep, mornings, dreams, children at home',
+  office: 'office with a desk, computer, whiteboard and bookshelf; work, business, money, planning, teaching',
   space: 'moon surface with craters, a ringed planet and stars; space, planets, astronomy',
 } as const;
 
 export type SceneSetting = keyof typeof SCENE_SETTINGS;
 export const SETTING_NAMES = Object.keys(SCENE_SETTINGS) as SceneSetting[];
 
-/** Lighting for outdoor sets. Underwater, cave and space have their own lighting; indoor-room uses day or night. */
+/** Lighting for outdoor sets. Underwater, cave and space have their own lighting; rooms use day or night. */
 export const TIMES_OF_DAY = ['day', 'sunset', 'night'] as const;
 export type TimeOfDay = (typeof TIMES_OF_DAY)[number];
