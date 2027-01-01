@@ -6,7 +6,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "dev": "tsx src/cli.ts",
-    "run:dry": "DRY_RUN=1 tsx src/cli.ts run --topic \"Why octopuses have three hearts\" --style animal --platforms instagram,youtube",
+    "run:dry": "DRY_RUN=1 tsx src/cli.ts run --topic \"Why octopuses have three hearts\" --platforms instagram,youtube",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "blender:smoke": "tsx src/tools/blenderSmoke.ts",

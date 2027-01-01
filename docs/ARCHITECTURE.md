@@ -9,11 +9,11 @@ every step, retries transient failures, and routes feedback between agents.
 
 ```mermaid
 flowchart TD
-    B([Brief: topic, style hint, duration, platforms]) --> H{{Harness / Orchestrator}}
+    B([Brief: topic, style, duration, platforms]) --> H{{Harness / Orchestrator}}
     H --> SW[Script Writer]
     SW --> CV[Content Validator<br/>IG + YT guidelines]
     CV -- rejected + feedback --> SW
-    CV -- approved --> MD[Model Director<br/>roblox / minecraft / animal / human]
+    CV -- approved --> MD[Model Director<br/>people + animals in the video's style]
     MD <--> LIB[(3D Model Library<br/>S3: GLB + index.json)]
     MD -- cast --> VG[Video Generator]
     VG --> AG[Audio Generator<br/>TTS · music duck · captions · -14 LUFS]
@@ -55,7 +55,7 @@ from the stage it failed in — earlier artifacts are kept.
 |---|---|---|
 | **script-writer** | brief (+ previous draft, feedback) → `Script` | Scenes 3–8s, pace 1.6–3.4 words/s enforced, original characters only |
 | **content-validator** | script → `ValidationReport` | Deterministic rules (banned phrases, IP names, length) + LLM policy review. Always adds AI-content disclosure |
-| **model-director** | script → `CastingPlan` | Picks one style per video; searches library by style+kind+tags; generates missing models (Blender procedural / text-to-3D) and uploads them; tracks usage |
+| **model-director** | script → `CastingPlan` | Casts people and animals in the video's style (cartoon / roblox / minecraft, from the brief); searches the library folders of that style by kind+tags; generates missing models (Blender procedural / text-to-3D) and uploads them; tracks usage |
 | **video-generator** | script + saved cast → silent square master | Renderer chain: Blender → AI video API → (mock in dry-run). Re-renders only the scenes QA flags, keeps the cast |
 | **audio-generator** | script + master → mixed master + SRT | TTS per scene fitted to scene length (≤1.2× speed-up), music ducked under voice, loudness-normalised |
 | **video-qa** | final master → `QAReport` | Resolution, duration, scene count, black frames (mapped to scenes), dead air, loudness, caption coverage |
@@ -74,10 +74,10 @@ can be cut from the same render later without re-rendering.
 ## 3D model library
 
 ```
-s3://<bucket>/<prefix>models/<style>/<kind>/<sha256-16>.glb
+s3://<bucket>/<prefix>models/<group>/<kind>/<sha256-16>.glb
 s3://<bucket>/<prefix>models/index.json
 ```
-Content-addressed (no duplicates), searchable by style/kind/tags, with a `timesUsed` counter
+Content-addressed (no duplicates), searchable by group/kind/tags, with a `timesUsed` counter
 so the director prefers proven assets — recurring characters stay on-model across videos.
 For several workers writing concurrently, move `index.json` to a Mongo/Postgres collection
 (only `ModelLibrary` changes).

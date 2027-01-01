@@ -18,7 +18,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the state machine and agent
 npm install
 npm run run:dry
 # or
-DRY_RUN=1 npx tsx src/cli.ts run --topic "Why octopuses have three hearts" --style animal --duration 100
+DRY_RUN=1 npx tsx src/cli.ts run --topic "Why octopuses have three hearts" --duration 100
 ```
 
 The dry run uses a mock LLM, mock renderer (styled title cards), mock TTS and mock
@@ -42,18 +42,24 @@ Requires Node 20+ and ffmpeg/ffprobe (with libass) on PATH.
 2. Optionally set `AI_VIDEO_*` (hosted video model fallback) and `TEXT_TO_3D_*` (detailed
    animal/human models). Both adapters use a generic submit → poll contract, so adjust the
    field names in `renderer.ts` / `modelGenerators.ts` to match your provider.
-3. Add licensed music to `assets/music/`, and downloaded 3D models to `assets/models/<style>/<kind>.glb`
-   (e.g. `assets/models/animal/fox.glb`). Models are picked up on the next run.
+3. Add licensed music to `assets/music/`, and downloaded 3D models to `assets/models/<group>/<kind>.glb`
+   (e.g. `assets/models/animal/fox.glb`; the groups are `animal`, `human`, `roblox` and
+   `minecraft`). Models are picked up on the next run.
 4. Run a job. It stops at `AWAITING_APPROVAL`, so review the parts in `data/work/<jobId>/`, then
    run `approve <jobId>` to publish. Set `AUTO_PUBLISH=1` once you trust it.
 
 ## CLI
 
 ```
-run --topic "..." [--style roblox|minecraft|animal|human] [--duration 45] [--platforms instagram,youtube]
-status <jobId>    list <jobs>    approve <jobId>    retry <jobId>    resume <jobId>    models [style]
-import-model <file.glb> --style animal --kind fox [--tags "red,forest"]
+run --topic "..." [--style cartoon|roblox|minecraft] [--duration 45] [--platforms instagram,youtube]
+status <jobId>    list <jobs>    approve <jobId>    retry <jobId>    resume <jobId>    models [group]
+import-model <file.glb> --group animal --kind fox [--tags "red,forest"]
 ```
+
+`--style` is the look of the whole video: its people, animals and surroundings. Without it you
+get `cartoon`, which uses the ready-made models in `assets/models/animal` and `human`. `roblox`
+and `minecraft` build blocky worlds, and only cast models from their own folder or newly generated
+blocky ones, so the look never mixes. Any style can have people and animals together.
 
 ## Layout
 
@@ -66,7 +72,7 @@ src/
                renderers (blender / ai-video / mock), tts, ffmpeg, publishers
   policies/    platform specs + content policy (edit these, not the agents)
   llm/         Anthropic client + offline mock
-blender/       make_character.py (procedural rigged characters), render_scene.py
+blender/       make_character.py (procedural rigged people and animals), render_scene.py
 ```
 
 ## Notes and caveats

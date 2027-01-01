@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { savedStyle } from '../policies/videoStyles.js';
 import type { Job } from './types.js';
 
 /** Persistence for job state. Implement with Mongo/Postgres for multi-node setups. */
@@ -33,7 +34,12 @@ export class FileJobStore implements JobStore {
       if (!match) return undefined;
       id = match;
     }
-    return JSON.parse(await readFile(this.path(id), 'utf8')) as Job;
+    const job = JSON.parse(await readFile(this.path(id), 'utf8')) as Job;
+    // older jobs call it styleHint, and may name a style that no longer exists
+    const { styleHint, ...brief } = job.brief as Job['brief'] & { styleHint?: string };
+    job.brief = { ...brief, style: savedStyle(brief.style ?? styleHint) };
+    if (job.artifacts?.casting) job.artifacts.casting.style = savedStyle(job.artifacts.casting.style);
+    return job;
   }
 
   private async ids() {

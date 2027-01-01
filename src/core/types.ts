@@ -4,7 +4,10 @@
 import type { SceneSetting, TimeOfDay } from '../policies/sceneSettings.js';
 
 export type Platform = 'instagram' | 'youtube';
-export type ModelStyle = 'roblox' | 'minecraft' | 'animal' | 'human';
+/** The look of a whole video: people, animals and surroundings (src/policies/videoStyles.ts). */
+export type VideoStyle = 'cartoon' | 'roblox' | 'minecraft';
+/** The folders of the model library. Cartoon videos use both animal and human. */
+export type ModelGroup = 'animal' | 'human' | 'roblox' | 'minecraft';
 
 export interface ContentBrief {
   topic: string;
@@ -13,8 +16,7 @@ export interface ContentBrief {
   language?: string;
   targetDurationSec: number;
   platforms: Platform[];
-  /** Optional hint; the Model Director makes the final call. */
-  styleHint?: ModelStyle;
+  style: VideoStyle;
 }
 
 // ---------- Script ----------
@@ -76,7 +78,8 @@ export interface ValidationReport {
 // ---------- 3D assets ----------
 export interface ModelAsset {
   id: string;
-  style: ModelStyle;
+  /** Library folder. Called `style` because the stored catalogue (models/index.json) does. */
+  style: ModelGroup;
   kind: string;
   tags: string[];
   uri: string; // s3://bucket/models/... or file://...
@@ -93,7 +96,7 @@ export interface ModelAsset {
 }
 
 export interface CastingPlan {
-  style: ModelStyle;
+  style: VideoStyle;
   rationale: string;
   cast: { character: string; assetId: string; reused: boolean }[];
   environment: { description: string; assetId?: string };

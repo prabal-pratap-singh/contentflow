@@ -2,7 +2,7 @@
 Stylised cartoon sets for render_scene.py.
 
     import sets
-    sets.build(setting="riverbank", time_of_day="day", style="animal", frames=240, fps=30, seed="s1")
+    sets.build(setting="riverbank", time_of_day="day", style="cartoon", frames=240, fps=30, seed="s1")
 
 Every set keeps a flat, clear "stage" around the origin at z = 0, where the actors stand,
 and puts props outside the camera's view of the stage. The camera looks from y = -10
@@ -15,6 +15,10 @@ Trees, palms, cacti, rocks, bushes and mushrooms come from assets/props/nature.b
 and cars from city.blend, furniture and park pieces from furniture.blend (see build_props.py).
 Everything else is primitives, procedural materials and a few geometry-node scatters, so
 every frame stays cheap enough for the render budget.
+
+The video's style changes every set: cartoon is as above; roblox builds the world from smooth
+plastic blocks on a studded plate; minecraft builds everything from pixelated cubes (the basic
+shape helpers below return cubes, and ready-made pieces are turned into voxels).
 """
 import math
 import os
@@ -22,6 +26,7 @@ import random
 
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 # ---------------------------------------------------------------------------
 # palette + small helpers
@@ -30,7 +35,8 @@ from mathutils import Matrix, Vector
 _scene = None
 _frames = 1
 _fps = 30
-_blocky = False  # minecraft: cube trees, voxel ground
+_style = "cartoon"
+_blocky = False  # roblox and minecraft: block trees, buildings and ground
 _rng = random.Random(0)
 
 
@@ -39,6 +45,47 @@ def srgb(hex_color):
     h = hex_color.lstrip("#")
     r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
     return (r ** 2.2, g ** 2.2, b ** 2.2, 1.0)
+
+
+def styled(m):
+    """Gives a material the surface of the video's style: pixels (minecraft) or plastic (roblox)."""
+    if _style == "cartoon":
+        return m
+    nt = m.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if not bsdf:
+        return m
+    if _style == "roblox":
+        rough = bsdf.inputs["Roughness"]
+        rough.default_value = min(rough.default_value, 0.38)
+        return m
+    # every 1/8 m pixel gets its own shade; measured from the object, so they move along with it
+    base = bsdf.inputs["Base Color"]
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    info = nt.nodes.new("ShaderNodeObjectInfo")
+    place = nt.nodes.new("ShaderNodeVectorMath"); place.operation = "SUBTRACT"
+    nt.links.new(geo.outputs["Position"], place.inputs[0])
+    nt.links.new(info.outputs["Location"], place.inputs[1])
+    shift = nt.nodes.new("ShaderNodeVectorMath"); shift.operation = "ADD"
+    shift.inputs[1].default_value = (0.0137, 0.0137, 0.0137)  # keeps faces off the pixels' borders
+    nt.links.new(place.outputs[0], shift.inputs[0])
+    snap = nt.nodes.new("ShaderNodeVectorMath"); snap.operation = "SNAP"
+    snap.inputs[1].default_value = (0.125, 0.125, 0.125)
+    nt.links.new(shift.outputs[0], snap.inputs[0])
+    dice = nt.nodes.new("ShaderNodeTexWhiteNoise")
+    nt.links.new(snap.outputs[0], dice.inputs["Vector"])
+    level = nt.nodes.new("ShaderNodeMapRange")
+    level.inputs["To Min"].default_value, level.inputs["To Max"].default_value = 0.8, 1.08
+    nt.links.new(dice.outputs["Value"], level.inputs["Value"])
+    mix = nt.nodes.new("ShaderNodeMix"); mix.data_type = "RGBA"; mix.blend_type = "MULTIPLY"
+    mix.inputs["Factor"].default_value = 1.0
+    if base.is_linked:
+        nt.links.new(base.links[0].from_socket, mix.inputs[6])
+    else:
+        mix.inputs[6].default_value = base.default_value
+    nt.links.new(level.outputs[0], mix.inputs[7])
+    nt.links.new(mix.outputs[2], base)
+    return m
 
 
 def material(name, color, rough=0.7, emission=None, strength=0.0, alpha=1.0, metallic=0.0):
@@ -54,7 +101,7 @@ def material(name, color, rough=0.7, emission=None, strength=0.0, alpha=1.0, met
     if alpha < 1:
         b.inputs["Alpha"].default_value = alpha
         m.surface_render_method = "BLENDED"
-    return m
+    return styled(m)
 
 
 def emissive(name, color, strength):
@@ -88,7 +135,7 @@ def varied(name, color_a, color_b, scale=0.35, rough=0.85):
     ramp.color_ramp.elements[1].position = 0.65
     nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
     nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
-    return m
+    return styled(m)
 
 
 def random_tint(name, color_a, color_b, rough=0.8):
@@ -124,19 +171,58 @@ def cube(name, loc, scale, mat):
     return obj(bpy.ops.mesh.primitive_cube_add, name, loc, scale, mat, smooth=False, size=1)
 
 
+def doubled(scale):
+    """Round shapes have radius 1, cubes are 1 wide."""
+    return tuple(2 * s for s in scale)
+
+
 def sphere(name, loc, scale, mat, segments=16):
+    if _style == "minecraft":
+        return cube(name, loc, doubled(scale), mat)
     return obj(bpy.ops.mesh.primitive_uv_sphere_add, name, loc, scale, mat, segments=segments, ring_count=max(6, segments // 2), radius=1)
 
 
 def ico(name, loc, scale, mat, subdivisions=2):
+    if _style == "minecraft":
+        return cube(name, loc, doubled(scale), mat)
     return obj(bpy.ops.mesh.primitive_ico_sphere_add, name, loc, scale, mat, subdivisions=subdivisions, radius=1)
 
 
+def boxes_mesh(name, boxes):
+    """One mesh made of boxes, each (centre, size)."""
+    verts, faces = [], []
+    for (cx, cy, cz), (sx, sy, sz) in boxes:
+        k = len(verts)
+        verts += [(cx + sx * dx / 2, cy + sy * dy / 2, cz + sz * dz / 2) for dx in (-1, 1) for dy in (-1, 1) for dz in (-1, 1)]
+        faces += [tuple(k + i for i in f) for f in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    return mesh
+
+
+def boxes(name, parts, mat, loc=(0, 0, 0)):
+    """Several boxes as one object, which is much cheaper than one object each."""
+    mesh = boxes_mesh(name, parts)
+    o = bpy.data.objects.new(name, mesh)
+    _scene.collection.objects.link(o)
+    o.location = loc
+    if mat:
+        mesh.materials.append(mat)
+    bpy.context.view_layer.objects.active = o
+    return o
+
+
 def cone(name, loc, scale, mat, verts=12, depth=1):
+    if _style == "minecraft":  # three steps
+        o = boxes(name, [((0, 0, (i - 1) * depth / 3), (w, w, depth / 3)) for i, w in enumerate((1.7, 1.1, 0.5))], mat, loc)
+        o.scale = scale
+        return o
     return obj(bpy.ops.mesh.primitive_cone_add, name, loc, scale, mat, vertices=verts, radius1=1, radius2=0, depth=depth)
 
 
 def cylinder(name, loc, scale, mat, verts=12):
+    if _style == "minecraft":
+        return cube(name, loc, (2 * scale[0], 2 * scale[1], scale[2]), mat)
     return obj(bpy.ops.mesh.primitive_cylinder_add, name, loc, scale, mat, vertices=verts, radius=1, depth=1)
 
 
@@ -236,6 +322,94 @@ def load_props():
         dst.materials = ["Rocks_Desert"]
 
 
+def voxel_mesh(mesh, cell):
+    """A copy of a mesh built from cubes of about `cell` (in the mesh's own units). Each side of
+    a cube takes its material and a single point of its texture from the nearest original face."""
+    name = f"px_{mesh.name}_{cell:.3f}"
+    if name in bpy.data.meshes:
+        return bpy.data.meshes[name]
+    co = [v.co for v in mesh.vertices]
+    mesh.calc_loop_triangles()
+    tris = mesh.loop_triangles
+    tree = BVHTree.FromPolygons(co, [t.vertices for t in tris])
+    lo, hi = ([f(c[k] for c in co) for k in range(3)] for f in (min, max))
+    count = [max(1, round((hi[k] - lo[k]) / cell)) for k in range(3)]
+    step = [max((hi[k] - lo[k]) / count[k], cell * 0.2) for k in range(3)]
+    reach = max(step) * 0.6
+    filled = {}
+    for i in range(count[0]):
+        for j in range(count[1]):
+            for k in range(count[2]):
+                centre = Vector((lo[0] + (i + 0.5) * step[0], lo[1] + (j + 0.5) * step[1], lo[2] + (k + 0.5) * step[2]))
+                hit = tree.find_nearest(centre, reach * 1.5)
+                if hit[0] is not None and all(abs(hit[0][a] - centre[a]) <= step[a] * 0.55 for a in range(3)):
+                    filled[i, j, k] = True
+    uv_in = mesh.uv_layers.active.data if mesh.uv_layers.active else None
+    verts, faces, looks, uvs, index = [], [], [], [], {}
+    corners = {  # the corners of each side, outwards
+        (1, 0, 0): ((1, 0, 0), (1, 1, 0), (1, 1, 1), (1, 0, 1)), (-1, 0, 0): ((0, 0, 0), (0, 0, 1), (0, 1, 1), (0, 1, 0)),
+        (0, 1, 0): ((0, 1, 0), (0, 1, 1), (1, 1, 1), (1, 1, 0)), (0, -1, 0): ((0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)),
+        (0, 0, 1): ((0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)), (0, 0, -1): ((0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0)),
+    }
+    for cell_at in filled:
+        for side, ring in corners.items():
+            if tuple(a + b for a, b in zip(cell_at, side)) in filled:
+                continue
+            face = []
+            for c in ring:
+                at = tuple(a + b for a, b in zip(cell_at, c))
+                if at not in index:
+                    index[at] = len(verts)
+                    verts.append([lo[k] + at[k] * step[k] for k in range(3)])
+                face.append(index[at])
+            middle = Vector([lo[k] + (cell_at[k] + 0.5 + side[k] * 0.5) * step[k] for k in range(3)])
+            where, _, tri, _ = tree.find_nearest(middle)
+            t = tris[tri]
+            faces.append(face)
+            looks.append(t.material_index)
+            if uv_in:
+                a, b, c = (co[v] for v in t.vertices)
+                w = barycentric(where, a, b, c)
+                uvs.append(sum((uv_in[l].uv * w[n] for n, l in enumerate(t.loops)), Vector((0, 0))))
+    new = bpy.data.meshes.new(name)
+    new.from_pydata(verts, [], faces)
+    for m in mesh.materials:
+        new.materials.append(m)
+    new.polygons.foreach_set("material_index", looks)
+    if uv_in:
+        layer = new.uv_layers.new()
+        for p, uv in zip(new.polygons, uvs):
+            for l in p.loop_indices:
+                layer.data[l].uv = uv
+    new.update()
+    return new
+
+
+def barycentric(p, a, b, c):
+    """How much of each corner of a triangle there is at a point in it."""
+    u, v, w = b - a, c - a, p - a
+    uu, uv, vv, wu, wv = u.dot(u), u.dot(v), v.dot(v), w.dot(u), w.dot(v)
+    d = uu * vv - uv * uv
+    if abs(d) < 1e-12:
+        return (1.0, 0.0, 0.0)
+    s, t = (vv * wu - uv * wv) / d, (uu * wv - uv * wu) / d
+    return (1 - s - t, s, t)
+
+
+def pixelate(o, scale):
+    """Turns a placed piece into voxels when the style asks for it. `scale` is its final scale."""
+    if _style != "minecraft":
+        return
+    size = max(hi - lo for lo, hi in ((min(c[k] for c in o.bound_box), max(c[k] for c in o.bound_box)) for k in range(3))) * scale
+    cell = min(0.2, max(0.06, size / 16))
+    looks = [(s.link, s.material) for s in o.material_slots]
+    o.data = voxel_mesh(o.data, cell / scale)
+    for slot, (link, mat) in zip(o.material_slots, looks):
+        if link == "OBJECT":
+            slot.link = "OBJECT"
+            slot.material = mat
+
+
 def prop(names, x, y, height, z=0.0, mat=None):
     """Places one of `names`, picked and turned at random. Copies share a mesh, so they're cheap."""
     load_props()
@@ -253,6 +427,9 @@ def prop(names, x, y, height, z=0.0, mat=None):
         for slot in o.material_slots:
             slot.link = "OBJECT"
             slot.material = mat(mesh.materials[slot.slot_index]) if callable(mat) else mat
+    if _style == "minecraft":
+        o.rotation_euler.z = 0  # cubes stay in line with the world
+        pixelate(o, height / top)
     return o
 
 
@@ -525,17 +702,61 @@ def ground(color_a, color_b, size=80, hills=0.0):
     return g
 
 
-def voxel_ground(top, side, extent=(-12, 12, -6, 22)):
-    """Minecraft-style terrain: one cube per tile, a few raised blocks away from the stage."""
-    top_m = material("voxel_top", top, rough=0.9)
-    side_m = material("voxel_side", side, rough=0.9)
+def block_ground(top, side, extent=(-12, 12, -6, 22), raised=0.18, hills=True):
+    """The ground of the blocky styles: 1 m tiles (minecraft) or a studded plastic plate (roblox),
+    with a few raised blocks away from the stage and stepped hills on the horizon. `extent` is
+    where it's detailed: x from, x to, y from, y to."""
+    top_m = material("ground_top", top, rough=0.9)
+    side_m = material("ground_side", side, rough=0.9)
     x0, x1, y0, y1 = extent
+    steps, sides, studs = [], [], []
     for x in range(x0, x1 + 1):
         for y in range(y0, y1 + 1):
-            raised = away_from_stage(x, y) and _rng.random() < 0.18
-            cube("voxel", (x, y, -0.5 + (1 if raised else 0)), (1, 1, 1), top_m if not raised or _rng.random() > 0.4 else side_m)
+            up = away_from_stage(x, y) and _rng.random() < raised
+            if up:
+                (steps if _rng.random() > 0.3 else sides).append(((x, y, 0.5 if _style == "minecraft" else 0.25), (1, 1, 1 if _style == "minecraft" else 0.5)))
+            if _style == "roblox":
+                studs.append((x, y, 0.5 if up else 0.0))
+    for name, parts, mat in (("raised", steps, top_m), ("raised_side", sides, side_m)):
+        if parts:
+            boxes(name, parts, mat)
+    deep = y1 - y0 + 1
+    cube("ground", ((x0 + x1) / 2, (y0 + y1) / 2, -0.5), (x1 - x0 + 1, deep, 1), top_m)
     # big plane under the tiles so the horizon isn't empty
-    plane("far_ground", (0, 0, -0.51), (200, 200), top_m)
+    plane("far_ground", (0, 0 if y1 > 20 else y0 - 95, -0.02), (200, 200), top_m)
+    if studs:
+        place_studs(studs, top_m)
+    if hills and y1 > 20:
+        block_hills(top)
+
+
+def place_studs(tiles, mat, radius=0.13, height=0.05):
+    """Roblox studs, four on each 1 m tile, all in one mesh."""
+    sides = 12
+    points = [(x + dx, y + dy, z) for x, y, z in tiles for dx in (-0.25, 0.25) for dy in (-0.25, 0.25)]
+    verts, faces = [], []
+    ring = [(math.cos(math.tau * i / sides) * radius, math.sin(math.tau * i / sides) * radius) for i in range(sides)]
+    for x, y, z in points:
+        k = len(verts)
+        verts += [(x + a, y + b, z) for a, b in ring] + [(x + a, y + b, z + height) for a, b in ring]
+        faces += [(k + i, k + (i + 1) % sides, k + sides + (i + 1) % sides, k + sides + i) for i in range(sides)]
+        faces.append(tuple(k + sides + i for i in range(sides)))
+    mesh = bpy.data.meshes.new("studs")
+    mesh.from_pydata(verts, [], faces)
+    mesh.materials.append(mat)
+    o = bpy.data.objects.new("studs", mesh)
+    _scene.collection.objects.link(o)
+    return o
+
+
+def block_hills(color, y=42, height=5, color_b=None):
+    """Stepped hills along the horizon."""
+    near = []
+    for x in range(-48, 49, 4):
+        h = round(height * (0.45 + 0.4 * math.sin(x * 0.13 + _rng.random()) + 0.35 * _rng.random()))
+        for i in range(max(1, h)):
+            near.append(((x, y + i * 2.5, i + 0.5), (4, 14, 1)))
+    boxes("hills", near, material("hills", color_b or color, rough=0.9))
 
 
 # Grass only covers the part of the ground the camera sees (about 36 m wide, from just
@@ -564,14 +785,51 @@ def flowers(density=1.0, colors=("#ff6fa8", "#ffd23f")):
                       seed=_rng.randint(0, 999), mask_stage=True, keep_surface=False)
 
 
+def block_tree(x, y, kind, s, snow):
+    trunk_m = material("trunk", "#7a4e2d", rough=0.9)
+    shades = {"round": ("#3f8f3a", "#4aa34a", "#5bb04a"), "pine": ("#2f6f3f", "#357a46"), "palm": ("#4fa83d", "#63b84a")}[kind]
+    leaf_m = material("leaves", _rng.choice(shades), rough=0.9)
+    trunk_h = {"round": 2.2, "pine": 1.2, "palm": 4.0}[kind] * s
+    w = (0.36 if kind == "palm" else 0.5) * s
+    (cube if _style == "minecraft" else lambda n, l, c, m: cylinder(n, l, (c[0] / 2, c[1] / 2, c[2]), m))(
+        "trunk", (x, y, trunk_h / 2), (w, w, trunk_h), trunk_m)
+    if kind == "round":
+        tiers = [(0, 2.4, 1.2), (1.2, 1.5, 0.7)]
+    elif kind == "pine":
+        tiers = [(0, 2.4, 0.8), (0.8, 1.8, 0.8), (1.6, 1.2, 0.8), (2.4, 0.6, 0.7)]
+    else:  # palm leaves: a cross that hangs down at the ends
+        tiers = []
+        leaves = [((0, 0, 0.1 * s), (0.6 * s, 0.6 * s, 0.25 * s))]
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            for d, drop, long in ((0.75, 0.1, 1.0), (1.5, -0.12, 0.7)):
+                leaves.append(((dx * d * s, dy * d * s, drop * s), ((long if dx else 0.45) * s, (long if dy else 0.45) * s, 0.2 * s)))
+        boxes("leaves", leaves, leaf_m, (x, y, trunk_h))
+    if tiers:
+        o = boxes("leaves", [((0, 0, (z + h / 2) * s), (wide * s, wide * s, h * s)) for z, wide, h in tiers], leaf_m, (x, y, trunk_h))
+        if _style == "roblox":
+            bevel = o.modifiers.new("bevel", "BEVEL")
+            bevel.width, bevel.segments = 0.12 * s, 2
+        if snow:  # a white layer on every step
+            boxes("leaves_snow", [((0, 0, (z + h + 0.04) * s), ((wide + 0.05) * s, (wide + 0.05) * s, 0.16 * s)) for z, wide, h in tiers],
+                  material("leaves_snow", "#f4f8ff", rough=0.9), (x, y, trunk_h))
+
+
+def block_flowers(count=26, x_range=(-9, 9), y_range=(-4, 12)):
+    """Small flowers standing in the tiles of the blocky styles."""
+    stem_m = material("stem", "#3f8f3a", rough=0.9)
+    spots = [(round(x) + 0.5, round(y) + 0.5) for x, y in scatter_xy(count, x_range, y_range)]
+    boxes("stems", [((x, y, 0.14), (0.05, 0.05, 0.28)) for x, y in spots], stem_m)
+    for i, color in enumerate(("#ff5d8f", "#ffd23f", "#f4f4ff")):
+        heads = [((x, y, 0.33), (0.17, 0.17, 0.14)) for x, y in spots[i::3]]
+        if heads:
+            boxes("petals", heads, material("petals", color, rough=0.9))
+
+
 def tree(x, y, kind="round", scale=1.0, snow=False):
     """`kind` is round, pine or palm."""
     s = scale * _rng.uniform(0.8, 1.25)
-    trunk_m = material("trunk", "#7a4e2d", rough=0.9)
     if _blocky:
-        cube("trunk", (x, y, 1.0 * s), (0.5 * s, 0.5 * s, 2.0 * s), trunk_m)
-        leaf_m = material("leaves", _rng.choice(["#3f8f3a", "#4aa34a"]), rough=0.9)
-        cube("canopy", (x, y, 2.6 * s), (2.0 * s, 2.0 * s, 1.6 * s), leaf_m)
+        block_tree(x, y, kind, s, snow)
         return
     if kind == "palm":
         prop([f"Palm_{i}" for i in range(1, 5)], x, y, 4.2 * s)  # Palm_5 is a low bush
@@ -588,7 +846,8 @@ def bush(x, y, scale=1.0):
 def rock(x, y, scale=1.0, color="#8d8f96", sandy=False):
     s = scale * _rng.uniform(0.6, 1.4)
     if _blocky:
-        cube("rock", (x, y, 0.4 * s), (0.9 * s, 0.8 * s, 0.8 * s), material("rock", color, rough=0.9))
+        boxes("rock", [((0, 0, 0.35 * s), (1.0 * s, 0.85 * s, 0.7 * s)), ((-0.55 * s, 0.1 * s, 0.2 * s), (0.5 * s, 0.6 * s, 0.4 * s))],
+              material("rock", color, rough=0.9), (x, y, 0))
         return
     if sandy:
         load_props()
@@ -619,6 +878,8 @@ def water(name, loc, size, color="#2bb3c0", deep="#11607a", waves=0.25, choppy=0
     Cartoon water: Blender's Ocean modifier for real moving waves, a glossy teal material
     that reflects the sky. `waves` = wave height scale.
     """
+    if _blocky:  # almost flat, so it fits the straight edges around it
+        waves, choppy = waves * 0.3, 0.0
     bpy.ops.mesh.primitive_plane_add(size=1, location=loc)
     o = bpy.context.object
     o.name = name
@@ -654,6 +915,9 @@ def water(name, loc, size, color="#2bb3c0", deep="#11607a", waves=0.25, choppy=0
 
 def stage_disc(color_a, color_b, radius=4.0, height=0.0):
     """A flat island/raft/cloud top for sets without solid ground (ocean, sky)."""
+    if _style == "roblox":
+        place_studs([(x, y, height) for x in range(-4, 5) for y in range(-2, 4) if (x / radius) ** 2 + ((y - 0.5) / radius / 0.75) ** 2 < 0.8],
+                    material("stage_studs", color_b))
     d = cylinder("stage", (0, 0.5, height - 0.4), (radius, radius * 0.75, 0.8), varied("stage", color_a, color_b), verts=32)
     return d
 
@@ -666,7 +930,8 @@ def meadow(tod):
     world_sky(tod)
     lights(tod)
     if _blocky:
-        voxel_ground("#5fae3b", "#7a5230")
+        block_ground("#5fae3b", "#7a5230")
+        block_flowers()
     else:
         g = ground("#5aa83f", "#86c95a", hills=2.5)
         grass(density=55)
@@ -688,7 +953,8 @@ def forest(tod):
     world_sky(tod)
     lights(tod, sun_strength=LIGHT[tod][2] * 0.8)
     if _blocky:
-        voxel_ground("#4f8f34", "#6b4a2b")
+        block_ground("#4f8f34", "#6b4a2b", hills=False)
+        block_flowers(12)
     else:
         g = ground("#3f7d2f", "#6a9f43", hills=1.5)
         grass(density=40, colors=("#3d7d2c", "#6fae4a"))
@@ -709,7 +975,7 @@ def riverbank(tod):
     world_sky(tod)
     lights(tod)
     if _blocky:
-        voxel_ground("#5fae3b", "#7a5230", extent=(-12, 12, -6, 3))
+        block_ground("#5fae3b", "#7a5230", extent=(-12, 12, -6, 3))
     else:
         g = ground("#5aa83f", "#86c95a")
         grass(density=45, patch=((0, -1, 0.005), (36, 10)))
@@ -734,13 +1000,16 @@ def lake(tod):
     world_sky(tod)
     lights(tod)
     if _blocky:
-        voxel_ground("#5fae3b", "#7a5230", extent=(-12, 12, -6, 3))
+        block_ground("#5fae3b", "#7a5230", extent=(-12, 12, -6, 3))
     else:
         g = ground("#5aa83f", "#86c95a")
         grass(density=45, patch=((0, -0.5, 0.005), (36, 11)))
     water("lake", (0, 22, 0.05), (90, 36), waves=0.18, choppy=0.4, resolution=7)
-    hills = plane("far_hills", (0, 55, -1.0), (160, 30), varied("far_hills", "#3f7d2f", "#6a9f43", scale=0.1), subdivisions=6)
-    displace(hills, 9.0, 8.0)
+    if _blocky:
+        block_hills("#4f8f34", y=46, height=9)
+    else:
+        hills = plane("far_hills", (0, 55, -1.0), (160, 30), varied("far_hills", "#3f7d2f", "#6a9f43", scale=0.1), subdivisions=6)
+        displace(hills, 9.0, 8.0)
     for x, y in scatter_xy(6, (-16, 16), (2, 4)):
         rock(x, y, 0.5)
     for x in (-9, 8.5):
@@ -768,7 +1037,10 @@ def ocean(tod):
 def beach(tod):
     world_sky(tod)
     lights(tod)
-    sand = plane("sand", (0, -2, 0), (80, 22), varied("sand", "#ecd9a0", "#f8ecc6", scale=0.6))
+    if _blocky:
+        block_ground("#f0dfae", "#dcc68c", extent=(-14, 14, -6, 8), raised=0.03)
+    else:
+        sand = plane("sand", (0, -2, 0), (80, 22), varied("sand", "#ecd9a0", "#f8ecc6", scale=0.6))
     water("sea", (0, 30, -0.05), (120, 50), waves=0.35, choppy=0.8, resolution=7)
     foam = plane("foam", (0, 8.6, 0.01), (80, 0.8), material("foam", "#ffffff", rough=0.4, alpha=0.7))
     linear_keys(foam, "location", 8.6, 9.2, index=1)
@@ -833,6 +1105,12 @@ def underwater(tod):
     mnt.links.new(ramp.outputs["Color"], glow.inputs[6])
     mnt.links.new(glow.outputs[2], b.inputs["Base Color"])
     floor.data.materials.append(m)
+    if _blocky:
+        sand_m = material("sand_block", "#dcc890", rough=0.9)
+        raised = [((round(x), round(y), 0.2), (1, 1, 0.4)) for x, y in scatter_xy(40, (-14, 14), (0, 20))]
+        boxes("sand_blocks", raised, sand_m)
+        if _style == "roblox":
+            place_studs([(x, y, 0.4) for (x, y, _), _ in raised], sand_m)
     # swaying seaweed and coral
     weed = template(cone("seaweed", (0, 0, 0), (0.07, 0.04, 1.6), random_tint("seaweed", "#2f8f5b", "#6cc47a"), verts=4))
     # seaweed starts behind the actors (y > 2.5) so it frames them instead of hiding them
@@ -888,7 +1166,7 @@ def desert(tod):
     world_sky(tod)
     lights(tod, sun_color="#ffe2b0" if tod == "day" else None, sun_strength=LIGHT[tod][2] * 1.15)
     if _blocky:
-        voxel_ground("#e8c77d", "#c9a35a")
+        block_ground("#e8c77d", "#c9a35a", raised=0.08)
     else:
         g = plane("sand", (0, 0, 0), (80, 80), varied("sand", "#e3bf74", "#f2d79b", scale=0.25))
         dunes = plane("dunes", (0, 40, -0.4), (160, 50), varied("dunes", "#d8ad5c", "#f0cf8a", scale=0.12), subdivisions=6)
@@ -913,7 +1191,7 @@ def snow(tod):
     world_sky(tod)
     lights(tod, sun_color="#eef6ff" if tod == "day" else None)
     if _blocky:
-        voxel_ground("#f4f8ff", "#cfd9e6")
+        block_ground("#f4f8ff", "#cfd9e6", raised=0.12)
     else:
         g = plane("snow", (0, 0, 0), (80, 80), varied("snow", "#e6eef8", "#ffffff", scale=0.3, rough=0.6))
         hills = plane("snow_hills", (0, 45, -0.5), (160, 50), varied("snow_hills", "#dde7f3", "#ffffff", scale=0.12), subdivisions=6)
@@ -924,15 +1202,37 @@ def snow(tod):
     drifting("snowfall", flake, 900, (-10, -1.5, 0), (10, 16, 9), (0.2, 0, -1.0), wobble=0.6, seed=4)
 
 
+def block_cave(color_a, color_b):
+    """Uneven walls and a ceiling of big blocks around the stage."""
+    parts = ([], [])
+    for z in range(0, 12, 2):
+        for x in range(-16, 17, 2):
+            parts[_rng.random() < 0.4].append(((x, 22 + _rng.uniform(-1.5, 1.5) - z * 0.3, z + 1), (2, 4, 2)))
+        for y in range(-8, 24, 2):
+            for side in (-1, 1):
+                parts[_rng.random() < 0.4].append(((side * (15 + _rng.uniform(-1, 1) - z * 0.35), y, z + 1), (4, 2, 2)))
+    for x in range(-16, 17, 2):
+        for y in range(-8, 24, 2):
+            parts[_rng.random() < 0.4].append(((x, y, 10 + _rng.uniform(-0.8, 0.8)), (2, 2, 2)))
+    for group, color in zip(parts, (color_a, color_b)):
+        boxes("cave_wall", group, material("cave_wall", color, rough=0.9))
+
+
 def cave(tod):
     world_flat("#05070c", 0.2)
-    shell = ico("cave_shell", (0, 6, 0), (22, 26, 11), varied("cave_rock", "#3a3340", "#5a4f63", scale=0.8), subdivisions=3)
-    displace(shell, 1.8, 1.5)
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.flip_normals()
-    bpy.ops.object.mode_set(mode="OBJECT")
-    plane("cave_floor", (0, 0, 0), (60, 60), varied("cave_floor", "#4a4250", "#635a6b", scale=0.5))
+    if _blocky:
+        block_ground("#5a5162", "#4a4250", raised=0.14, hills=False)
+        block_cave("#6b6075", "#82768d")
+        for x in (-7, 7):  # the walls are far from the crystals' light
+            glow(x, 12, 6, 900, "#7fc4e0", radius=1.0)
+    else:
+        shell = ico("cave_shell", (0, 6, 0), (22, 26, 11), varied("cave_rock", "#3a3340", "#5a4f63", scale=0.8), subdivisions=3)
+        displace(shell, 1.8, 1.5)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.flip_normals()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        plane("cave_floor", (0, 0, 0), (60, 60), varied("cave_floor", "#4a4250", "#635a6b", scale=0.5))
     stone_m = random_tint("stalagmite", "#5a4f63", "#7a6e85")
     for x, y in scatter_xy(14, (-14, 14), (2, 22)):
         h = _rng.uniform(1.0, 3.2)
@@ -1161,6 +1461,59 @@ ROOM_BACK = 5.5
 ROOMS = {"indoor-room", "kitchen", "bedroom", "office"}
 
 
+# These line up with their neighbours or have things drawn on them, so they're never voxels.
+FLAT_PIECES = ("Kitchen_Wall", "Home_Window", "Home_Curtains", "Office_Whiteboard")
+
+
+def build_blocks(name, lo, hi, scale, recolour):
+    """A piece of block_furniture.py as one object, filling the space from `lo` to `hi`."""
+    from block_furniture import PIECES
+    groups, studs = {}, {}
+    for look, *at in PIECES[name]:
+        top = look.endswith("+")
+        look = look.rstrip("+")
+        a, b = ([lo[k] + at[2 * k + n] * (hi[k] - lo[k]) for k in range(3)] for n in (0, 1))
+        groups.setdefault(look, []).append((a, b))
+        if top:
+            studs.setdefault(look, []).append((a, b))
+    verts, faces, looks, mats = [], [], [], []
+    for i, (look, found) in enumerate(groups.items()):
+        color = look[look.index("#"):]
+        replaced = (recolour or {}).get(look[1:look.index("#")]) if look[0] == "@" else None
+        mats.append(replaced or (emissive("block_light", color, 1.5) if look[0] == "*" else material("block", color)))
+        solids = [boxes_mesh("part", [([(p + q) / 2 for p, q in zip(a, b)], [q - p for p, q in zip(a, b)]) for a, b in found])]
+        for a, b in studs.get(look, ()):  # one row or more, 1/4 m apart
+            count = [max(1, int((b[k] - a[k]) * scale / 0.25)) for k in (0, 1)]
+            for u in range(count[0]):
+                for v in range(count[1]):
+                    x, y = (a[k] + (b[k] - a[k]) * (n + 0.5) / count[k] for k, n in ((0, u), (1, v)))
+                    r, ring = 0.065 / scale, 10
+                    k = len(verts)
+                    for z in (b[2], b[2] + 0.03 / scale):
+                        verts += [(x + r * math.cos(math.tau * s / ring), y + r * math.sin(math.tau * s / ring), z) for s in range(ring)]
+                    sides = [(k + s, k + (s + 1) % ring, k + ring + (s + 1) % ring, k + ring + s) for s in range(ring)]
+                    faces += sides + [tuple(k + ring + s for s in range(ring))]
+                    looks += [i] * (ring + 1)
+        for m in solids:
+            k = len(verts)
+            verts += [tuple(v.co) for v in m.vertices]
+            faces += [tuple(k + n for n in p.vertices) for p in m.polygons]
+            looks += [i] * len(m.polygons)
+            bpy.data.meshes.remove(m)
+    mesh = bpy.data.meshes.new("blocks_" + name)
+    mesh.from_pydata(verts, [], faces)
+    for m in mats:
+        mesh.materials.append(m)
+    mesh.polygons.foreach_set("material_index", looks)
+    mesh.update()
+    o = bpy.data.objects.new(name, mesh)
+    _scene.collection.objects.link(o)
+    bevel = o.modifiers.new("bevel", "BEVEL")
+    bevel.width, bevel.segments = 0.025 / scale, 2
+    bevel.limit_method, bevel.angle_limit = "ANGLE", math.radians(60)
+    return o
+
+
 def furnish(name, x, height=None, y=ROOM_BACK, z=0.0, turn=0.0, scale=None, width=None, centre=False, recolour=None):
     """Places a piece from furniture.blend, sized by `height`, `width` or `scale`, with its
     back against `y` (or its middle on it, with `centre`). `turn` is in degrees. `recolour`
@@ -1175,7 +1528,13 @@ def furnish(name, x, height=None, y=ROOM_BACK, z=0.0, turn=0.0, scale=None, widt
     lo, hi = ([f(c[k] for c in o.bound_box) for k in range(3)] for f in (min, max))
     if scale is None:
         scale = height / (hi[2] - lo[2]) if height else width / (hi[0] - lo[0])
+    if _style == "roblox" and not name.startswith(("Kitchen_Wall", "Office_Whiteboard")):
+        bpy.data.objects.remove(o)
+        o = build_blocks(name, lo, hi, scale, recolour)
+        o.location, o.rotation_euler.z = (x, y, z), math.radians(turn)
     o.scale = (scale,) * 3
+    if not name.startswith(FLAT_PIECES):
+        pixelate(o, scale)
     if not centre:
         o.location.y = y - hi[1] * scale - 0.02
     return o
@@ -1276,7 +1635,8 @@ def indoor_room(tod):
     night = tod == "night"
     room(tod, "#e9c9a4", planks("floor", "#a8744a", "#b98254", "#7d5230"))
     for i, (size, color) in enumerate(((2.7, "#f6e3c0"), (2.5, "#4f9a94"), (1.7, "#f6e3c0"), (1.58, "#6fb3ab"))):
-        cylinder("rug", (0, 1.2, 0.01 + i * 0.006), (size, size * 0.8, 0.02), material("rug", color, rough=1.0), verts=64)
+        rug = cylinder if _style != "roblox" else lambda n, l, s, m, verts: cube(n, l, (2 * s[0], 2 * s[1], s[2]), m)
+        rug("rug", (0, 1.2, 0.01 + i * 0.006), (size, size * 0.8, 0.02), material("rug", color, rough=1.0), verts=64)
     window(-1.7, 2.0, 1.9, tod, curtains="#e07a5f")
     furnish("Home_Sofa", -1.7, width=2.9)
     furnish("Home_Fireplace", 1.75, height=1.75)
@@ -1367,14 +1727,15 @@ def park(tod):
     world_sky(tod)
     lights(tod)
     if _blocky:
-        voxel_ground("#5fae3b", "#7a5230")
+        block_ground("#5fae3b", "#7a5230", raised=0.0)
+        block_flowers(20, y_range=(-5, 1))
     else:
         ground("#5aa83f", "#86c95a", hills=2.0)
         # grass on the lawn in front of the path and behind it
         grass(density=40, patch=((0, -2.6, 0.005), (22, 9)))
         grass(density=26, patch=((0, 15.5, 0.005), (36, 17)))
     path = tiled(varied("path", "#cbb490", "#dcc7a4", scale=0.6), "#a8906c", (0.9, 0.6), 0.015, offset=0.5)
-    plane("path", (0, 4.5, 0.012), (90, 4.6), path)
+    plane("path", (0, 4.5, 0.055 if _style == "roblox" else 0.012), (90, 4.6), path)  # above the studs
     furnish("Park_Fountain", -0.1, height=3.4, y=9.0, centre=True, recolour={"Fountain1": material("fountain", "#c9c4b8", rough=0.8)})
     pool = material("pool", "#5cc3dc", rough=0.08)
     cylinder("pool_edge", (-0.1, 9.0, 0.16), (1.9, 1.9, 0.36), material("pool_edge", "#b5ae9f", rough=0.9), verts=28)
@@ -1407,11 +1768,14 @@ def space(tod):
     sun.data.energy = 3.0
     sun.data.angle = math.radians(2)
     sun.rotation_euler = (math.radians(50), 0, math.radians(40))
-    moon = plane("moon_ground", (0, 0, 0), (80, 80), varied("moon", "#8a8d96", "#b9bcc4", scale=0.8, rough=0.95), subdivisions=5)
+    if _blocky:
+        block_ground("#a5a8b1", "#83868f", raised=0.07)
+    else:
+        moon = plane("moon_ground", (0, 0, 0), (80, 80), varied("moon", "#8a8d96", "#b9bcc4", scale=0.8, rough=0.95), subdivisions=5)
     crater_m = material("crater", "#6f727b", rough=0.95)
     for x, y in scatter_xy(12, (-14, 14), (-4, 20)):
         r = _rng.uniform(0.6, 1.8)
-        c = cylinder("crater", (x, y, 0.0), (r, r, 0.08), crater_m, verts=24)
+        c = cylinder("crater", (x, y, 0.0), (r, r, 0.24 if _style == "roblox" else 0.08), crater_m, verts=24)
     planet = sphere("planet", (-16, 80, 20), (7, 7, 7), varied("planet", "#3a7bd5", "#7fd3ff", scale=1.2), segments=48)
     ring = cylinder("ring", (-16, 80, 20), (12, 12, 0.05), material("ring", "#e9c46a", rough=0.5, alpha=0.6), verts=64)
     ring.rotation_euler = (math.radians(70), math.radians(15), 0)
@@ -1452,18 +1816,15 @@ SETTINGS = {
 # sets that ignore time of day (they have their own lighting)
 INDOOR_LIKE = {"underwater", "cave", "space"} | ROOMS
 
-# what old scene specs (no `setting`) get, so earlier jobs still render
-DEFAULT_BY_STYLE = {"minecraft": "meadow", "roblox": "meadow", "animal": "meadow", "human": "meadow"}
-
-
 def build(setting, time_of_day, style, frames, fps, seed):
     """Builds the whole set into the current scene. Raises on an unknown setting."""
-    global _scene, _frames, _fps, _blocky, _rng
+    global _scene, _frames, _fps, _style, _blocky, _rng
     _scene = bpy.context.scene
     _frames, _fps = max(1, frames), fps
-    _blocky = style == "minecraft"
+    _style = style if style in ("roblox", "minecraft") else "cartoon"  # older specs: animal, human
+    _blocky = _style != "cartoon"
     _rng = random.Random(f"{seed}:{setting}")
-    setting = setting or DEFAULT_BY_STYLE.get(style, "meadow")
+    setting = setting or "meadow"  # older specs have none
     if setting not in SETTINGS:
         raise ValueError(f"unknown setting {setting!r}; known: {', '.join(SETTINGS)}")
     tod = time_of_day if time_of_day in LIGHT else "day"

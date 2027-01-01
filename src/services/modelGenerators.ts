@@ -1,10 +1,14 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import type { ModelStyle } from '../core/types.js';
+import type { VideoStyle } from '../core/types.js';
+import type { Body } from '../policies/videoStyles.js';
 import { hasBinary, run } from './ffmpeg.js';
+import { readGlb } from './glb.js';
 
 export interface ModelRequest {
-  style: ModelStyle;
+  style: VideoStyle;
+  /** The shape to build: a person, a four-legged animal, a fish… */
+  body: Body;
   kind: string;
   description: string;
   /** Palette suggested by the Model Director, e.g. ["#ff8800", "#ffffff"]. */
@@ -13,16 +17,16 @@ export interface ModelRequest {
 
 export interface ModelGenerator {
   readonly name: string;
-  supports(style: ModelStyle): boolean;
+  supports(style: VideoStyle): boolean;
   available(): Promise<boolean>;
   /** Writes a .glb to outPath and returns the animation clip names it contains. */
   generate(req: ModelRequest, outPath: string): Promise<{ animations: string[] }>;
 }
 
 /**
- * Builds rigged, blocky characters procedurally inside Blender — ideal for
+ * Builds rigged people and animals procedurally inside Blender — ideal for
  * "Roblox-style" and "Minecraft-style" looks (our own original designs, not the
- * games' IP) and simple low-poly animals/humans. Free and deterministic.
+ * games' IP) and simple cartoon ones. Free and deterministic.
  */
 export class BlenderProceduralGenerator implements ModelGenerator {
   readonly name = 'blender-procedural';
@@ -38,7 +42,7 @@ export class BlenderProceduralGenerator implements ModelGenerator {
     const specPath = outPath.replace(/\.glb$/, '.spec.json');
     await writeFile(specPath, JSON.stringify({ ...req, out: resolve(outPath) }));
     await run(this.blenderBin, ['-b', '--factory-startup', '-P', resolve('blender/make_character.py'), '--', resolve(specPath)], { timeoutMs: 5 * 60_000 });
-    return { animations: ['idle', 'walk', 'wave', 'jump', 'talk'] };
+    return { animations: (await readGlb(outPath)).animations };
   }
 }
 
@@ -50,8 +54,8 @@ export class BlenderProceduralGenerator implements ModelGenerator {
 export class TextTo3DGenerator implements ModelGenerator {
   readonly name = 'text-to-3d';
   constructor(private opts: { endpoint: string; apiKey: string }) {}
-  supports(style: ModelStyle) {
-    return style === 'animal' || style === 'human';
+  supports(style: VideoStyle) {
+    return style === 'cartoon'; // the blocky styles are built exactly by the procedural generator
   }
   async available() {
     return !!(this.opts.endpoint && this.opts.apiKey);

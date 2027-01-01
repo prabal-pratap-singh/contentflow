@@ -1,22 +1,25 @@
 #!/usr/bin/env node
 import { resolve } from 'node:path';
 import { buildHarness } from './app.js';
-import type { ContentBrief, Job, ModelStyle, Platform } from './core/types.js';
+import type { ContentBrief, Job, ModelGroup, Platform } from './core/types.js';
 import { fileSha256 } from './services/assetStore.js';
 import { readGlb } from './services/glb.js';
-import { MODEL_STYLES } from './services/modelLibrary.js';
+import { MODEL_GROUPS } from './services/modelLibrary.js';
+import { parseStyle } from './policies/videoStyles.js';
 
 const HELP = `contentflow — multi-agent short-form video pipeline
 
-  run --topic "..." [--style roblox|minecraft|animal|human] [--duration 45]
+  run --topic "..." [--style cartoon|roblox|minecraft] [--duration 45]
       [--platforms instagram,youtube] [--audience "..."] [--tone "..."] [--language English]
+                        --style is the look of the whole video: people, animals and
+                        surroundings (default: cartoon)
   status <jobId>        show state, artifacts and history
   list                  list jobs
   approve <jobId>       release a job waiting at AWAITING_APPROVAL and publish it
   retry <jobId>         re-run a FAILED job from the stage that failed
   resume <jobId>        continue a job interrupted mid-run
-  models [style]        list the reusable 3D model library
-  import-model <file.glb> --style animal --kind fox [--tags "red,forest"]
+  models [group]        list the reusable 3D model library (animal, human, roblox, minecraft)
+  import-model <file.glb> --group animal --kind fox [--tags "red,forest"]
                         add a downloaded model; videos use it for characters of that kind
 
 env: DRY_RUN=1 runs fully offline (mock LLM / renderer / TTS / publishers).`;
@@ -57,7 +60,7 @@ async function main() {
       if (!f.topic) throw new Error('--topic is required');
       const brief: ContentBrief = {
         topic: f.topic,
-        styleHint: f.style as ModelStyle | undefined,
+        style: parseStyle(f.style),
         targetDurationSec: Number(f.duration ?? 45),
         platforms: (f.platforms ?? 'instagram,youtube').split(',') as Platform[],
         audience: f.audience, tone: f.tone, language: f.language,
@@ -96,9 +99,9 @@ async function main() {
       break;
     case 'import-model': {
       const file = rest[0];
-      if (!file || file.startsWith('--')) throw new Error('usage: import-model <file.glb> --style animal --kind fox [--tags "red,forest"]');
-      const style = f.style as ModelStyle;
-      if (!MODEL_STYLES.includes(style)) throw new Error(`--style must be one of: ${MODEL_STYLES.join(', ')}`);
+      if (!file || file.startsWith('--')) throw new Error('usage: import-model <file.glb> --group animal --kind fox [--tags "red,forest"]');
+      const style = (f.group ?? f.style) as ModelGroup; // --style: its earlier name
+      if (!MODEL_GROUPS.includes(style)) throw new Error(`--group must be one of: ${MODEL_GROUPS.join(', ')}`);
       const kind = f.kind?.toLowerCase().trim();
       if (!kind || kind === 'true') throw new Error('--kind is required, e.g. --kind fox');
       const path = resolve(file);

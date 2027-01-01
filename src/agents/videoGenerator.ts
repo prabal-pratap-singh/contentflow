@@ -4,6 +4,7 @@ import type { CastingPlan, ContentBrief, RenderedScene, Scene, Script, VideoArti
 import { concatVideos, probe, type ProbeInfo } from '../services/ffmpeg.js';
 import type { SceneActor, SceneRenderer, SceneSpec } from '../services/renderers/renderer.js';
 import { SCENE_SETTINGS } from '../policies/sceneSettings.js';
+import { VIDEO_STYLES } from '../policies/videoStyles.js';
 
 interface Input {
   brief: ContentBrief;
@@ -137,7 +138,7 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
       sceneId: scene.id, style: casting.style, durationSec: scene.durationSec, fps, size, actors,
       environment: casting.environment.description, setting, timeOfDay,
       camera: scene.camera ?? 'static', onScreenText: scene.onScreenText,
-      prompt: `${casting.style}-style 3D animation. ${scene.visual}. Characters: ${who}. Setting: ${where}. Camera: ${scene.camera ?? 'static'}. Keep subjects centred. No text, no logos.`,
+      prompt: `3D animation: ${VIDEO_STYLES[casting.style].look}. ${scene.visual}. Characters: ${who}. Setting: ${where}. Camera: ${scene.camera ?? 'static'}. Keep subjects centred. No text, no logos.`,
     };
   }
 }

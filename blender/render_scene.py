@@ -26,6 +26,8 @@ random.seed(spec["sceneId"])
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
+ROOMS = ("indoor-room", "kitchen", "bedroom", "office")
+
 # ---- render settings -------------------------------------------------------
 for engine in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
     try:
@@ -54,15 +56,19 @@ try:
 except TypeError:
     pass  # look not available with this view transform
 # Punchy darkens the picture. Sunlit sets need little correction, dark ones need more.
-if spec.get("setting") in ("indoor-room", "kitchen", "bedroom", "office", "cave", "space", "underwater"):
+if spec.get("setting") in (*ROOMS, "cave", "space", "underwater"):
     scene.view_settings.exposure = 0.7
 else:
     scene.view_settings.exposure = {"day": 0.15, "sunset": 0.4, "night": 2.2}.get(spec.get("timeOfDay"), 0.15)
 
 # EEVEE quality. Samples are the main cost per frame; 32 keeps a 45 s video near the
 # RENDER_BUDGET_MINUTES default (measure with `npm run blender:smoke -- --timing`).
+# Rooms have two big soft lights, whose shadows double the cost of a sample. Half the samples
+# halves their render time, for a slight grain in the shadows. Don't drop a light's shadow
+# instead: without the ceiling light's, the actors seem to float.
+in_room = spec.get("setting") in ROOMS
 eevee = scene.eevee
-eevee.taa_render_samples = int(spec.get("samples", 32))
+eevee.taa_render_samples = int(spec.get("samples", 16 if in_room else 32))
 eevee.use_shadows = True
 if hasattr(eevee, "use_gtao"):
     eevee.use_gtao = True  # ambient occlusion: grounds characters and props
@@ -379,7 +385,7 @@ elif move in ("pan-left", "pan-right"):
 
 # Blender's default shadow maps are finer than the picture can show
 for light in bpy.data.lights:
-    light.shadow_maximum_resolution = 0.004
+    light.shadow_maximum_resolution = 0.01 if in_room else 0.004
 
 bpy.ops.render.render(animation=True)
 print("rendered", spec["out"])

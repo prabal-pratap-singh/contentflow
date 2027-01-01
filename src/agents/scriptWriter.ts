@@ -1,6 +1,7 @@
 import type { Agent, AgentContext } from '../core/agent.js';
 import type { ContentBrief, Script } from '../core/types.js';
 import { CONTENT_POLICY } from '../policies/platformGuidelines.js';
+import { VIDEO_STYLES } from '../policies/videoStyles.js';
 import { SCENE_SETTINGS, SETTING_NAMES, TIMES_OF_DAY } from '../policies/sceneSettings.js';
 import { listMusicChoices, type GenreMoods } from '../services/musicLibrary.js';
 
@@ -11,8 +12,8 @@ interface Input {
 }
 
 const SYSTEM = `You are a short-form video scriptwriter for Instagram Reels and YouTube Shorts.
-You write scripts that will be rendered as stylised 3D animation (Roblox-like blocky, Minecraft-like voxel,
-cartoon animals, or stylised humans) with an AI voiceover.
+You write scripts that will be rendered as stylised 3D animation with an AI voiceover.
+The characters can be people, animals or both; pick whoever tells the story best.
 
 Rules:
 - Hook in the first 2 seconds: a surprising claim, question or visual. No "Hey guys".
@@ -73,7 +74,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       `Tone: ${brief.tone ?? 'curious, upbeat, fast-paced'}`,
       `Language: ${brief.language ?? 'English'}`,
       `Target total duration: ${brief.targetDurationSec}s (±15%)`,
-      brief.styleHint ? `Preferred visual style: ${brief.styleHint}` : '',
+      `Visual style of the whole video: ${VIDEO_STYLES[brief.style].look}`,
       previous && feedback ? `\nThe previous draft was REJECTED by content review.\nPrevious draft:\n${JSON.stringify(previous)}\n\nReviewer feedback (fix ALL of it):\n${feedback}` : '',
       SETTINGS_LIST,
       withMusic ? musicInstructions(musicChoices) : '',
@@ -137,12 +138,12 @@ function validateMusic(s: Omit<Script, 'version'>, choices: GenreMoods[]): strin
 // validator reject it and the writer fix it on v2.
 function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoods[]): Omit<Script, 'version'> {
   const t = brief.topic;
-  const hero = brief.styleHint === 'animal' ? { name: 'Ollie', kind: 'octopus', description: 'a curious orange octopus with big friendly eyes' }
-    : brief.styleHint === 'human' ? { name: 'Maya', kind: 'teen-girl', description: 'an energetic science-club student with a yellow hoodie' }
+  // the octopus story goes underwater, the blocky kid's stays on land
+  const cartoon = brief.style === 'cartoon';
+  const hero = cartoon ? { name: 'Ollie', kind: 'octopus', description: 'a curious orange octopus with big friendly eyes' }
     : { name: 'Bix', kind: 'blocky-kid', description: 'a cheerful blocky kid with a red cap and backpack' };
   const sidekick = { name: 'Professor Pip', kind: 'owl', description: 'a tiny wise owl wearing round glasses' };
-  // the octopus story goes underwater, the others stay where their characters live
-  const home = brief.styleHint === 'animal' ? 'underwater' : brief.styleHint === 'human' ? 'indoor-room' : 'meadow';
+  const home = cartoon ? 'underwater' : 'meadow';
   const beats = [
     { narration: `Wait — did you know this about ${t.toLowerCase()}? Most people get it wrong.`, visual: `${hero.name} freezes mid-step and stares at camera`, act: 'look-around', cam: 'push-in', text: 'Wait… what?' },
     { narration: `${sidekick.name} explains the first big reason, and it is stranger than you think.`, visual: `${sidekick.name} lands on a branch and points at a floating diagram`, act: 'point', cam: 'orbit', text: 'Reason #1' },

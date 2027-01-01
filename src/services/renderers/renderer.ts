@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import type { ModelStyle } from '../../core/types.js';
+import type { VideoStyle } from '../../core/types.js';
 import type { SceneSetting, TimeOfDay } from '../../policies/sceneSettings.js';
 import { INTERMEDIATE_X264, ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
 
@@ -14,7 +14,7 @@ export interface SceneActor {
 
 export interface SceneSpec {
   sceneId: string;
-  style: ModelStyle;
+  style: VideoStyle;
   durationSec: number;
   fps: number;
   size: number; // height in px
@@ -25,7 +25,7 @@ export interface SceneSpec {
   /** Which Blender set to build (src/policies/sceneSettings.ts). Missing → meadow. */
   setting?: SceneSetting;
   timeOfDay?: TimeOfDay;
-  /** EEVEE samples per frame (quality vs time). Missing → 32. */
+  /** EEVEE samples per frame (quality vs time). Missing → 32, or 16 in rooms (render_scene.py). */
   samples?: number;
   camera: string;
   onScreenText?: string;
@@ -94,11 +94,10 @@ export class AIVideoRenderer implements SceneRenderer {
   }
 }
 
-const STYLE_COLORS: Record<ModelStyle, [string, string]> = {
+const STYLE_COLORS: Record<VideoStyle, [string, string]> = {
+  cartoon: ['0xc76b1e', '0xffd29a'],
   roblox: ['0x2b6cff', '0x9ad0ff'],
   minecraft: ['0x3f7d20', '0x8bc34a'],
-  animal: ['0xc76b1e', '0xffd29a'],
-  human: ['0x5b3c88', '0xe0c3ff'],
 };
 
 /** Offline stand-in: styled title-card per scene so the full pipeline can be exercised without GPUs. */

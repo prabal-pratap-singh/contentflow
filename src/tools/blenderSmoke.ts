@@ -1,8 +1,10 @@
 /**
- * Blender smoke test: renders a short clip for every set (and every character style),
+ * Blender smoke test: renders a short clip for every set in every video style, with people and animals,
  * then saves a contact sheet (one still per case) and a timing report.
  *
- *   npm run blender:smoke                        quick check of every case: 640px high, 1 second
+ *   npm run blender:smoke                        quick check of every cartoon set and a few of the
+ *                                                other styles: 640px high, 1 second
+ *   npm run blender:smoke -- --style roblox      every set in one style (cartoon, roblox, minecraft)
  *   npm run blender:smoke -- --timing            full-size timing: seconds per frame and the
  *                                                estimated render time of a 45 s video vs the budget
  *   npm run blender:smoke -- --only sky,beach    run only the cases whose name is listed
@@ -13,40 +15,54 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { config } from '../config.js';
-import type { ModelStyle } from '../core/types.js';
+import type { VideoStyle } from '../core/types.js';
+import { BODY_NAMES, parseStyle, type Body } from '../policies/videoStyles.js';
 import { SETTING_NAMES, type SceneSetting, type TimeOfDay } from '../policies/sceneSettings.js';
 import { ffmpeg, hasBinary, hasFilter, run } from '../services/ffmpeg.js';
 import type { SceneSpec } from '../services/renderers/renderer.js';
 
-/** One character per style, so the sheet shows every body shape. */
-const CHARACTERS: Record<ModelStyle, { kind: string; description: string; colors: string[] }> = {
-  roblox: { kind: 'blocky-kid', description: 'a cheerful blocky kid with a red cap', colors: ['#e63946', '#1d3557', '#2b2b2b'] },
-  minecraft: { kind: 'voxel-explorer', description: 'a voxel explorer with a green shirt', colors: ['#2a9d8f', '#264653', '#2b2b2b'] },
-  animal: { kind: 'fox', description: 'a curious cartoon fox', colors: ['#f47128', '#ffffff', '#2f3e46'] },
-  human: { kind: 'teen-girl', description: 'a science-club student in a yellow hoodie', colors: ['#e9c46a', '#264653', '#2b2b2b'] },
+/** One character per body shape. */
+const CHARACTERS: Record<Body, { kind: string; description: string; colors: string[] }> = {
+  person: { kind: 'teen-girl', description: 'a science-club student in a yellow hoodie', colors: ['#e9c46a', '#264653', '#5a3a22'] },
+  quadruped: { kind: 'fox', description: 'a curious fox', colors: ['#f47128', '#ffffff', '#3a2a20'] },
+  bird: { kind: 'owl', description: 'a wise owl', colors: ['#8a5a34', '#e8cfa6', '#5b3a20'] },
+  fish: { kind: 'clownfish', description: 'a cheerful clownfish', colors: ['#ff7a1a', '#ffffff', '#2b2b2b'] },
+  snake: { kind: 'snake', description: 'a green snake', colors: ['#5aa845', '#e6d84a'] },
+  bug: { kind: 'spider', description: 'a friendly spider', colors: ['#4a3a52', '#c0392b', '#2b2230'] },
+  octopus: { kind: 'octopus', description: 'an orange octopus', colors: ['#ff8a3c', '#ffc48a'] },
 };
 
 interface Case {
   name: string;
-  style: ModelStyle;
+  style: VideoStyle;
   setting: SceneSetting;
   timeOfDay: TimeOfDay;
+  /** Who is in it, from left to right. */
+  cast: Body[];
 }
 
-/**
- * Every set with the animal character in daylight, plus the other styles (minecraft has its
- * own blocky set variants) and the sunset/night lighting.
- */
+const PAIR: Body[] = ['person', 'quadruped'];
+
+/** Every set by day in one style, with a person and an animal (sea animals underwater). */
+function setsIn(style: VideoStyle): Case[] {
+  return SETTING_NAMES.map((setting) => ({
+    name: style === 'cartoon' ? setting : `${style}-${setting}`,
+    style, setting, timeOfDay: 'day', cast: setting === 'underwater' ? ['octopus', 'fish'] : PAIR,
+  }));
+}
+
+/** The normal run: every cartoon set, the other light, and a sample of the blocky styles. */
 function allCases(): Case[] {
-  const sets: Case[] = SETTING_NAMES.map((setting) => ({ name: setting, style: 'animal', setting, timeOfDay: 'day' }));
   return [
-    ...sets,
-    { name: 'meadow-sunset', style: 'animal', setting: 'meadow', timeOfDay: 'sunset' },
-    { name: 'forest-night', style: 'animal', setting: 'forest', timeOfDay: 'night' },
-    { name: 'roblox-meadow', style: 'roblox', setting: 'meadow', timeOfDay: 'day' },
-    { name: 'minecraft-meadow', style: 'minecraft', setting: 'meadow', timeOfDay: 'day' },
-    { name: 'minecraft-snow', style: 'minecraft', setting: 'snow', timeOfDay: 'day' },
-    { name: 'human-indoor', style: 'human', setting: 'indoor-room', timeOfDay: 'day' },
+    ...setsIn('cartoon'),
+    { name: 'meadow-sunset', style: 'cartoon', setting: 'meadow', timeOfDay: 'sunset', cast: ['bird', 'bug'] },
+    { name: 'forest-night', style: 'cartoon', setting: 'forest', timeOfDay: 'night', cast: ['snake', 'bird'] },
+    { name: 'roblox-meadow', style: 'roblox', setting: 'meadow', timeOfDay: 'day', cast: PAIR },
+    { name: 'roblox-indoor-room', style: 'roblox', setting: 'indoor-room', timeOfDay: 'day', cast: PAIR },
+    { name: 'minecraft-meadow', style: 'minecraft', setting: 'meadow', timeOfDay: 'day', cast: PAIR },
+    { name: 'minecraft-snow', style: 'minecraft', setting: 'snow', timeOfDay: 'day', cast: ['bird', 'snake'] },
+    { name: 'minecraft-indoor-room', style: 'minecraft', setting: 'indoor-room', timeOfDay: 'day', cast: PAIR },
+    { name: 'minecraft-underwater', style: 'minecraft', setting: 'underwater', timeOfDay: 'day', cast: ['octopus', 'fish'] },
   ];
 }
 
@@ -77,7 +93,8 @@ interface CaseResult {
 function parseArgs(argv: string[]): Options {
   const i = argv.indexOf('--only');
   const only = i >= 0 ? argv[i + 1]?.split(',') : undefined;
-  const cases = allCases();
+  const s = argv.indexOf('--style');
+  const cases = s >= 0 ? setsIn(parseStyle(argv[s + 1])) : allCases();
   if (only) {
     const unknown = only.filter((n) => !cases.some((c) => c.name === n));
     if (unknown.length) throw new Error(`unknown case(s): ${unknown.join(', ')}. Cases: ${cases.map((c) => c.name).join(', ')}`);
@@ -91,21 +108,22 @@ async function blender(script: string, specPath: string) {
   await run(config.render.blenderBin, ['-b', '--factory-startup', '-P', resolve(script), '--', resolve(specPath)], { timeoutMs: 30 * 60_000 });
 }
 
-/** Builds each style's character once per run; every case of that style reuses it. */
-async function buildCharacters(styles: ModelStyle[], dir: string) {
-  const models = new Map<ModelStyle, string>();
-  for (const style of styles) {
-    const out = join(dir, `${style}.glb`);
-    const specPath = join(dir, `${style}.character.json`);
-    await writeFile(specPath, JSON.stringify({ style, ...CHARACTERS[style], out: resolve(out) }));
+/** Builds each character once per run; every case that has it reuses it. Keys: "<style>-<body>". */
+async function buildCharacters(cases: Case[], dir: string) {
+  const models = new Map<string, string>();
+  for (const key of new Set(cases.flatMap((c) => c.cast.map((b) => `${c.style}-${b}`)))) {
+    const body = BODY_NAMES.find((b) => key.endsWith(`-${b}`))!;
+    const out = join(dir, `${key}.glb`);
+    const specPath = join(dir, `${key}.character.json`);
+    await writeFile(specPath, JSON.stringify({ style: key.slice(0, -body.length - 1), body, ...CHARACTERS[body], out: resolve(out) }));
     await blender('blender/make_character.py', specPath);
-    models.set(style, out);
+    models.set(key, out);
   }
   return models;
 }
 
 /** The same kind of scene the pipeline renders: two actors and a camera move. */
-function sceneSpec(c: Case, modelPath: string, size: number, frames: number, fps: number): SceneSpec {
+function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: number, fps: number): SceneSpec {
   return {
     sceneId: `smoke-${c.name}`,
     style: c.style,
@@ -114,8 +132,8 @@ function sceneSpec(c: Case, modelPath: string, size: number, frames: number, fps
     size,
     width: Math.round((size * config.render.masterWidth) / config.render.masterSize / 2) * 2,
     actors: [
-      { name: 'A', modelPath, action: 'walk', position: { x: -0.35, z: 0.5 } },
-      { name: 'B', modelPath, action: 'talk', position: { x: 0.35, z: 0.5 } },
+      { name: 'A', modelPath: models.get(`${c.style}-${c.cast[0]}`)!, action: 'walk', position: { x: -0.35, z: 0.5 } },
+      { name: 'B', modelPath: models.get(`${c.style}-${c.cast[1]}`)!, action: 'talk', position: { x: 0.35, z: 0.5 } },
     ],
     environment: c.setting,
     setting: c.setting,
@@ -138,7 +156,7 @@ async function grabStill(video: string, png: string) {
   return png;
 }
 
-async function runCase(c: Case, model: string, root: string, opts: Options): Promise<CaseResult> {
+async function runCase(c: Case, models: Map<string, string>, root: string, opts: Options): Promise<CaseResult> {
   const dir = join(root, c.name);
   await mkdir(dir, { recursive: true });
   const result: CaseResult = { name: c.name, ok: false };
@@ -147,8 +165,8 @@ async function runCase(c: Case, model: string, root: string, opts: Options): Pro
     if (opts.timing) {
       // Render 1 frame and 11 frames: the difference is pure per-frame cost,
       // the rest is Blender start-up and set building.
-      const one = await renderScene(sceneSpec(c, model, masterSize, 1, fps), join(dir, 'frames-1.mp4'));
-      const many = await renderScene(sceneSpec(c, model, masterSize, 11, fps), join(dir, 'frames-11.mp4'));
+      const one = await renderScene(sceneSpec(c, models, masterSize, 1, fps), join(dir, 'frames-1.mp4'));
+      const many = await renderScene(sceneSpec(c, models, masterSize, 11, fps), join(dir, 'frames-11.mp4'));
       result.secondsPerFrame = Math.max(0, (many - one) / 10);
       result.startupSeconds = Math.max(0, one - result.secondsPerFrame);
       result.renderSeconds = many;
@@ -158,7 +176,7 @@ async function runCase(c: Case, model: string, root: string, opts: Options): Pro
       result.still = await grabStill(join(dir, 'frames-11.mp4'), join(dir, 'still.png'));
     } else {
       const video = join(dir, 'scene.mp4');
-      result.renderSeconds = await renderScene(sceneSpec(c, model, CELL_H, fps, fps), video);
+      result.renderSeconds = await renderScene(sceneSpec(c, models, CELL_H, fps, fps), video);
       result.still = await grabStill(video, join(dir, 'still.png'));
     }
     result.ok = true;
@@ -223,11 +241,11 @@ async function main() {
   await mkdir(root, { recursive: true });
   console.log(`smoke test → ${root} (${opts.timing ? 'timing' : 'quick'}; ${opts.cases.length} cases)`);
 
-  const models = await buildCharacters([...new Set(opts.cases.map((c) => c.style))], root);
+  const models = await buildCharacters(opts.cases, root);
   const results: CaseResult[] = [];
   for (const c of opts.cases) {
     process.stdout.write(`  ${c.name} … `);
-    const r = await runCase(c, models.get(c.style)!, root, opts);
+    const r = await runCase(c, models, root, opts);
     results.push(r);
     console.log(r.ok ? `ok (${(r.renderSeconds ?? 0).toFixed(1)}s${r.secondsPerFrame !== undefined ? `, ${r.secondsPerFrame.toFixed(2)}s/frame` : ''})` : `FAILED: ${r.error?.split('\n')[0]}`);
   }
