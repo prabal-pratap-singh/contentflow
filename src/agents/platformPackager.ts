@@ -133,8 +133,8 @@ Return {"parts":[{"title":string,"caption":string,"hashtags":string[]}]} with ex
 
   private filter(srt: string, index: number, total: number, text: { subtitles: boolean; drawtext: boolean }) {
     const { width: W, height: H, safeBottom, safeTop } = this.spec;
-    // square master → scale to output height → centre-crop to the platform width
-    const chain = [`scale=${H}:${H}`, `crop=${W}:${H}`];
+    // cover the platform frame, then centre-crop what sticks out (a square master's sides)
+    const chain = [`scale=${W}:${H}:force_original_aspect_ratio=increase`, `crop=${W}:${H}`];
     // libass MarginV is in script units (PlayResY 288 by default) → convert from px
     const marginV = Math.round((safeBottom / H) * 288);
     if (text.subtitles) chain.push(`subtitles='${filterPath(srt)}':force_style='Fontname=Arial,Bold=1,Fontsize=16,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=1.6,Shadow=0,Alignment=2,MarginV=${marginV}'`);

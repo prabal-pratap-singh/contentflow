@@ -3,7 +3,7 @@ Convert the downloaded packs in assets/raw-models into assets/models/<style>/<ki
 
     blender -b --factory-startup -P blender/convert_models.py -- [pack ...]
 
-Packs: animals, men, women, dinosaurs, farm, fish (default: all). The raw files are only read.
+Packs: animals, men, women, dinosaurs, farm, fish, sea, crawlers (default: all). The raw files are only read.
 Drops weapons and violent clips, so no video shows them by accident.
 """
 import os
@@ -53,6 +53,11 @@ PACKS = {
         "Swordfish": "swordfish", "Tang": "tang", "Tetra": "tetra", "Tuna": "tuna", "Turbot": "turbot",
         "YellowTang": "yellow-tang", "ZebraClownFish": "zebra-clownfish",
     }),
+    "sea": ("Animated Fish Pack by @Quaternius/FBX", ".fbx", "animal", {
+        "Dolphin": "dolphin", "Manta ray": "manta-ray", "Whale": "whale",
+    }),
+    # the rest of this pack has no skeleton, so it can't be animated
+    "crawlers": ("Animals.undefined-glb", ".glb", "animal", {"Snake": "snake", "Spider": "spider"}),
 }
 
 UNWANTED_CLIPS = re.compile(r"death|attack|gun|shoot|sword|punch|kick|hit|roll|jump_toidle|out_of_water", re.I)

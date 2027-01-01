@@ -11,7 +11,8 @@ towards +y, so the visible ground runs from about y = -6 into the distance.
 The names in SETTINGS must match src/policies/sceneSettings.ts (the smoke test renders
 every name in that file, so a mismatch fails there).
 
-Trees, rocks, bushes and mushrooms come from assets/props/nature.blend (see build_props.py).
+Trees, palms, cacti, rocks, bushes and mushrooms come from assets/props/nature.blend, buildings
+and cars from city.blend, furniture and park pieces from furniture.blend (see build_props.py).
 Everything else is primitives, procedural materials and a few geometry-node scatters, so
 every frame stays cheap enough for the render budget.
 """
@@ -222,6 +223,10 @@ def displace(o, strength, scale, seed_offset=0.0):
 PROPS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "props", "nature.blend")
 
 
+CITY_FILE = os.path.join(os.path.dirname(PROPS_FILE), "city.blend")
+FURNITURE_FILE = os.path.join(os.path.dirname(PROPS_FILE), "furniture.blend")
+
+
 def load_props():
     """Loads the scenery meshes once per scene."""
     if "Rock_Medium_1" in bpy.data.meshes:
@@ -243,7 +248,7 @@ def prop(names, x, y, height, z=0.0, mat=None):
     o.rotation_euler.z = _rng.uniform(0, math.tau)
     # Shadows of cut-out leaves are what makes these expensive: with them the forest takes
     # 60% longer per frame. Trees stand in the background, where they're hardly missed.
-    o.visible_shadow = mesh.name.startswith(("Rock", "Mushroom"))
+    o.visible_shadow = mesh.name.startswith(("Rock", "Mushroom", "Cactus"))
     if mat:
         for slot in o.material_slots:
             slot.link = "OBJECT"
@@ -504,6 +509,7 @@ def lights(time_of_day="day", sun_color=None, sun_strength=None, fill=None):
     bpy.ops.object.light_add(type="AREA", location=(-4, -7, 5))
     area = bpy.context.object
     area.data.energy = fill if fill is not None else fill_strength
+    area.data.use_shadow = False  # too faint next to the sun's to see, but 14% of the render time
     area.data.size = 8
     area.rotation_euler = (math.radians(55), 0, math.radians(-30))
     return sun
@@ -559,7 +565,7 @@ def flowers(density=1.0, colors=("#ff6fa8", "#ffd23f")):
 
 
 def tree(x, y, kind="round", scale=1.0, snow=False):
-    """`round` and `pine` are modelled props, `palm` = bent trunk + fronds."""
+    """`kind` is round, pine or palm."""
     s = scale * _rng.uniform(0.8, 1.25)
     trunk_m = material("trunk", "#7a4e2d", rough=0.9)
     if _blocky:
@@ -568,14 +574,7 @@ def tree(x, y, kind="round", scale=1.0, snow=False):
         cube("canopy", (x, y, 2.6 * s), (2.0 * s, 2.0 * s, 1.6 * s), leaf_m)
         return
     if kind == "palm":
-        trunk = cylinder("palm_trunk", (x, y, 1.6 * s), (0.16 * s, 0.16 * s, 3.2 * s), material("palm_trunk", "#a0743f"))
-        trunk.rotation_euler = (math.radians(_rng.uniform(-10, 10)), math.radians(_rng.uniform(5, 14)), 0)
-        frond_m = material("frond", "#3fa34d", rough=0.8)
-        top = Vector((x + 0.4 * s, y, 3.2 * s))
-        for i in range(7):
-            a = i / 7 * math.tau
-            f = cone("frond", top + Vector((math.cos(a) * 0.9 * s, math.sin(a) * 0.9 * s, -0.2 * s)), (0.25 * s, 1.2 * s, 0.06 * s), frond_m, verts=4)
-            f.rotation_euler = (math.radians(15), 0, a + math.pi / 2)
+        prop([f"Palm_{i}" for i in range(1, 5)], x, y, 4.2 * s)  # Palm_5 is a low bush
         return
     # CommonTree_4 is nearly bare and looks out of place
     names = [f"Pine_{i}" for i in range(1, 6)] if kind == "pine" else [f"CommonTree_{i}" for i in (1, 2, 3, 5)]
@@ -773,7 +772,8 @@ def beach(tod):
     water("sea", (0, 30, -0.05), (120, 50), waves=0.35, choppy=0.8, resolution=7)
     foam = plane("foam", (0, 8.6, 0.01), (80, 0.8), material("foam", "#ffffff", rough=0.4, alpha=0.7))
     linear_keys(foam, "location", 8.6, 9.2, index=1)
-    for x, y in ((-6.5, 5), (7, 7), (-11, 9), (12, 11)):
+    # the first two stand inside the 9:16 crop, behind the actors
+    for x, y in ((-2.7, 7.4), (3.3, 6.4), (-6.5, 5), (7, 7), (-11, 8), (12, 8.5)):
         tree(x, y, kind="palm")
     shell_m = random_tint("shell", "#ffb4a2", "#ffe5d9")
     for x, y in scatter_xy(14, (-10, 10), (-5, 6)):
@@ -817,14 +817,16 @@ def underwater(tod):
     # 3D Voronoi whose input slides over time: looks like moving caustics at about a third
     # of the cost of an animated 4D Voronoi (measured: 4D made this set ~2x over budget).
     caustic = mnt.nodes.new("ShaderNodeTexVoronoi"); caustic.voronoi_dimensions = "3D"; caustic.feature = "DISTANCE_TO_EDGE"
-    caustic.inputs["Scale"].default_value = 1.6
-    coords = mnt.nodes.new("ShaderNodeTexCoord")
+    caustic.inputs["Scale"].default_value = 1.1
+    coords = mnt.nodes.new("ShaderNodeNewGeometry")  # world units: the floor's own are 80 m long
     drift = mnt.nodes.new("ShaderNodeMapping")
-    mnt.links.new(coords.outputs["Object"], drift.inputs["Vector"])
+    mnt.links.new(coords.outputs["Position"], drift.inputs["Vector"])
     mnt.links.new(drift.outputs["Vector"], caustic.inputs["Vector"])
     linear_keys(drift.inputs["Location"], "default_value", (0.0, 0.0, 0.0), (0.15 * _frames / _fps, 0.1 * _frames / _fps, 0.4 * _frames / _fps))
-    edge = mnt.nodes.new("ShaderNodeMath"); edge.operation = "LESS_THAN"; edge.inputs[1].default_value = 0.05
-    mnt.links.new(caustic.outputs["Distance"], edge.inputs[0])
+    edge = mnt.nodes.new("ShaderNodeMapRange"); edge.interpolation_type = "SMOOTHERSTEP"  # soft-edged light
+    for name, value in (("From Min", 0.0), ("From Max", 0.22), ("To Min", 0.55), ("To Max", 0.0)):
+        edge.inputs[name].default_value = value
+    mnt.links.new(caustic.outputs["Distance"], edge.inputs["Value"])
     glow = mnt.nodes.new("ShaderNodeMix"); glow.data_type = "RGBA"; glow.blend_type = "ADD"
     glow.inputs[7].default_value = (0.35, 0.45, 0.4, 1)
     mnt.links.new(edge.outputs[0], glow.inputs["Factor"])
@@ -892,8 +894,11 @@ def desert(tod):
         dunes = plane("dunes", (0, 40, -0.4), (160, 50), varied("dunes", "#d8ad5c", "#f0cf8a", scale=0.12), subdivisions=6)
         displace(dunes, 6.0, 7.0)
     cactus_m = material("cactus", "#4f9d5a", rough=0.6)
-    for x, y in scatter_xy(8, (-18, 18), (3, 22)):
+    for x, y in scatter_xy(12, (-14, 14), (3, 20)):
         h = _rng.uniform(1.4, 2.6)
+        if not _blocky:
+            prop([f"Cactus_{i}" for i in range(1, 8)], x, y, h)
+            continue
         cylinder("cactus", (x, y, h / 2), (0.28, 0.28, h), cactus_m)
         sphere("cactus_top", (x, y, h), (0.28, 0.28, 0.28), cactus_m)
         for side in (-1, 1):
@@ -955,57 +960,444 @@ def cave(tod):
     drifting("dust", dust, 60, (-8, -1.5, 0.3), (8, 12, 5), (0.05, 0, 0.05), wobble=1.0, seed=8)
 
 
-def indoor_room(tod):
-    world_flat("#4a4a58", 0.6)
-    floor_m = varied("floor", "#a8744a", "#c48b5a", scale=2.5, rough=0.5)
-    wall_m = material("wall", "#f2e6d0", rough=0.9)
-    plane("floor", (0, 2, 0), (20, 16), floor_m)
-    back = plane("back_wall", (0, 9, 4), (20, 8), wall_m)
-    back.rotation_euler = (math.radians(90), 0, 0)
+WALLS = (  # main wall, lighter bricks in it, trim
+    ("#d9785f", "#e8957c", "#f6e3c5"), ("#e9b872", "#f3cd92", "#fff3dc"), ("#7fa8c9", "#9cc0dc", "#f1f5f8"),
+    ("#8dbb8a", "#a8cfa3", "#f4efd9"), ("#c98fb0", "#dcaac6", "#fbeef4"), ("#e8dcc3", "#f4ebd8", "#b98a62"),
+    ("#b5654a", "#c97f63", "#f0dcc0"),
+)
+
+
+def city_prop(name, x, y, z, scale, turn=0.0, recolour=None, file=CITY_FILE):
+    """Places a mesh from city.blend. `recolour` maps material names to replacements."""
+    if name not in bpy.data.meshes:
+        with bpy.data.libraries.load(file) as (src, dst):
+            dst.meshes = src.meshes
+    mesh = bpy.data.meshes[name]
+    o = bpy.data.objects.new(name, mesh)
+    _scene.collection.objects.link(o)
+    o.location, o.scale, o.rotation_euler.z = (x, y, z), (scale,) * 3, turn
+    for slot in o.material_slots:
+        new = (recolour or {}).get(slot.material.name)
+        if new:
+            slot.link = "OBJECT"
+            slot.material = new
+    return o
+
+
+def lit_windows(name, cell=(0.7, 3.0, 1.3)):
+    """Window glass at night: about half the rooms have the light on."""
+    m = material(name, "#1a2438", rough=0.2, emission="#ffcf7a")
+    nt = m.node_tree
+    coords = nt.nodes.new("ShaderNodeTexCoord")
+    where = nt.nodes.new("ShaderNodeObjectInfo")
+    room = nt.nodes.new("ShaderNodeVectorMath"); room.operation = "SNAP"
+    room.inputs[1].default_value = cell
+    nt.links.new(coords.outputs["Object"], room.inputs[0])
+    dice = nt.nodes.new("ShaderNodeTexWhiteNoise"); dice.noise_dimensions = "4D"
+    nt.links.new(room.outputs[0], dice.inputs["Vector"])
+    nt.links.new(where.outputs["Random"], dice.inputs["W"])
+    on = nt.nodes.new("ShaderNodeMath"); on.operation = "GREATER_THAN"; on.inputs[1].default_value = 0.45
+    nt.links.new(dice.outputs["Value"], on.inputs[0])
+    nt.links.new(on.outputs[0], nt.nodes["Principled BSDF"].inputs["Emission Strength"])
+    return m
+
+
+def blocky_building(x, y, width, floors, wall, trim, glass):
+    h = floors * 2.6
+    cube("building", (x, y + 2.5, h / 2), (width, 5, h), wall)
+    cube("roof", (x, y + 2.5, h + 0.15), (width + 0.2, 5.2, 0.3), trim)
+    for floor in range(floors):
+        for dx in (-width / 3.4, 0, width / 3.4):
+            door = floor == 0 and dx == 0
+            cube("door" if door else "window", (x + dx, y, floor * 2.6 + (0.95 if door else 1.4)),
+                 (0.9, 0.12, 1.9 if door else 1.0), trim if door else _rng.choice(glass))
+
+
+def blocky_car(x, y, z, facing, body, glass, dark, lamp):
+    parts = [
+        cube("car", (x, y, z + 0.75), (4.6, 2.0, 0.8), body),
+        cube("car_cabin", (x - 0.3 * facing, y, z + 1.45), (2.4, 1.8, 0.7), glass),
+        cube("car_roof", (x - 0.3 * facing, y, z + 1.85), (2.5, 1.9, 0.12), body),
+    ]
+    for dx in (-1.4, 1.4):
+        parts.append(cube("wheel", (x + dx, y, z + 0.35), (0.7, 2.1, 0.7), dark))
+    for dy in (-0.65, 0.65):
+        parts.append(cube("headlight", (x + 2.3 * facing, y + dy, z + 0.8), (0.1, 0.4, 0.25), lamp))
+    return parts
+
+
+def city_street(tod):
+    """Pavement (the stage), a two-lane road with traffic, then a row of buildings."""
+    night = tod == "night"
+    world_sky(tod)
+    lights(tod)
+    kerb, far_kerb, road_z = 2.8, 9.2, -0.15
+    paving = varied("paving", "#b8a88f", "#cfc0a6", scale=0.5)
+    # joints between the slabs, as a texture so they cost nothing
+    nt = paving.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    slabs = nt.nodes.new("ShaderNodeTexBrick")
+    for name, value in (("Scale", 1.0), ("Mortar Size", 0.012), ("Brick Width", 1.4), ("Row Height", 0.7)):
+        slabs.inputs[name].default_value = value
+    slabs.inputs["Mortar"].default_value = srgb("#8f8270")
+    coords = nt.nodes.new("ShaderNodeNewGeometry")
+    nt.links.new(coords.outputs["Position"], slabs.inputs["Vector"])
+    stone = bsdf.inputs["Base Color"].links[0].from_socket
+    nt.links.new(stone, slabs.inputs["Color1"])
+    nt.links.new(stone, slabs.inputs["Color2"])
+    nt.links.new(slabs.outputs["Color"], bsdf.inputs["Base Color"])
+    plane("pavement", (0, kerb - 15, 0), (100, 30), paving)
+    plane("far_pavement", (0, far_kerb + 25, 0), (100, 50), paving)
+    plane("road", (0, (kerb + far_kerb) / 2, road_z), (100, far_kerb - kerb), varied("asphalt", "#4a4d55", "#575a63", scale=0.8))
+    kerb_m = material("kerb", "#dad6cc", rough=0.9)
+    cube("kerb", (0, kerb, -0.06), (100, 0.25, 0.16), kerb_m)
+    cube("kerb", (0, far_kerb, -0.06), (100, 0.25, 0.16), kerb_m)
+    line_m = material("road_line", "#f4f1e6", rough=0.8)
+    for i in range(-12, 13):
+        plane("road_line", (i * 2.4, (kerb + far_kerb) / 2, road_z + 0.01), (1.3, 0.14), line_m)
+
+    # buildings: a street front, and a few towers far behind it
+    glass = lit_windows("city_glass") if night else None
+    front_y = 11.8
+    if _blocky:
+        window = [material("window", "#1a2438" if night else "#9fd0ea", rough=0.2)]
+        if night:
+            window.append(emissive("window_lit", "#ffcf7a", 1.0))
+        x = -24.0
+        while x < 24:
+            wall, _, trim = _rng.choice(WALLS)
+            width = _rng.choice((5, 6))
+            blocky_building(x + width / 2, front_y, width - 0.3, _rng.randint(2, 4), material("wall", wall, rough=0.9), material("trim", trim), window)
+            x += width
+    else:
+        looks = []
+        for i, (main, bricks, trim) in enumerate(WALLS):
+            look = {
+                "City_Main": material(f"wall_{i}", main, rough=0.9),
+                "City_Bricks": material(f"wall_bricks_{i}", bricks, rough=0.9),
+                "City_Light": material(f"wall_trim_{i}", trim, rough=0.8),
+            }
+            if glass:
+                look["City_Glass"] = glass
+            looks.append(look)
+        size = 2.3  # a door comes out a bit taller than the characters
+
+        def row(names, x, y, end, scale):
+            last_name = last_look = None
+            while x < end:
+                name = _rng.choice([n for n in names if n != last_name])
+                look = _rng.choice([k for k in looks if k is not last_look])
+                o = city_prop("City_" + name, 0, y, 0, scale, recolour=look)
+                left, right = (min(v[0] for v in o.bound_box) * scale, max(v[0] for v in o.bound_box) * scale)
+                o.location.x = x - left
+                x += right - left + 0.05
+                last_name, last_look = name, look
+
+        row(["2Story", "2Story_Balcony", "2Story_Columns", "2Story_Double", "3Story_Balcony", "3Story_Small"],
+            -25 + _rng.uniform(-2, 2), front_y + 1.45 * size, 24, size)
+        haze = material("haze", {"day": "#b4c6d4", "sunset": "#c9a48c", "night": "#1b2747"}[tod], rough=1.0)
+        far = {f"City_{part}": haze for part in ("Main", "Bricks", "Light", "Dark", "White")}
+        for x in range(-28, 29, 8):
+            city_prop("City_6Story_Stack", x + _rng.uniform(-2, 2), 46, 0, _rng.uniform(2.5, 3.6), recolour=far)
+        for x in (-15.5, -9, -2.6, 4.2, 10.5, 17):
+            tree(x + _rng.uniform(-0.6, 0.6), 10.2, scale=0.72)
+
+    # street furniture on the near pavement, beside the actors
+    metal = material("lamp_post", "#2f3b45", rough=0.5)
+    bulb = emissive("lamp_bulb", "#ffd9a0", 6.0) if night else material("lamp_bulb", "#fff6e0", rough=0.3)
+    for x in (-10.4, -3.1, 4.2, 11.5):
+        if _blocky:
+            cube("lamp_post", (x, 2.3, 2.1), (0.2, 0.2, 4.2), metal)
+            cube("lamp_bulb", (x, 2.3, 4.4), (0.5, 0.5, 0.5), bulb)
+        else:
+            cylinder("lamp_post", (x, 2.3, 2.1), (0.07, 0.07, 4.2), metal)
+            cylinder("lamp_foot", (x, 2.3, 0.2), (0.15, 0.15, 0.4), metal)
+            sphere("lamp_bulb", (x, 2.3, 4.4), (0.26, 0.26, 0.3), bulb)
+            cone("lamp_cap", (x, 2.3, 4.75), (0.3, 0.3, 0.2), metal)
+        if night and abs(x) < 6:
+            bpy.ops.object.light_add(type="POINT", location=(x, 2.2, 4.0))
+            glow = bpy.context.object
+            glow.data.energy = 60
+            glow.data.color = srgb("#ffd9a0")[:3]
+            glow.data.use_shadow = False
+
+    # traffic: each lane is a queue long enough that cars keep coming for the whole scene
+    seconds = _frames / _fps
+    car_looks = {}
+    if night:
+        car_looks = {"Car_Headlights": emissive("headlights", "#fff1c9", 4.0), "Car_TailLights": emissive("tail_lights", "#ff3b2f", 2.0)}
+    paints = [{f"Car_{part}": m for part in ("White", "Blue", "LightBlue", "Orange", "DarkOrange")}
+              for m in (material("paint", c, rough=0.35) for c in ("#d62839", "#2a7fba", "#f28f3b", "#2f9e78", "#f4f1ea", "#6a4c93"))]
+    painted = ["NormalCar1", "NormalCar2", "SUV", "SportsCar", "SportsCar2"]
+    deck = []  # shuffled, so a police car or taxi turns up now and then rather than twice in a row
+    if _blocky:
+        bodies = [material("car_body", c, rough=0.4) for c in ("#e63946", "#ffd23f", "#457b9d", "#f1faee")]
+        shared = (material("car_glass", "#26323d", rough=0.2), material("tyre", "#1d1d22"),
+                  emissive("headlight", "#fff1c9", 4.0) if night else material("headlight", "#fff1c9"))
+    for y, facing, speed in ((4.4, 1, 3.6), (7.6, -1, 3.0)):  # traffic keeps to the right
+        travel = speed * seconds
+        x = -24.0 - (travel if facing > 0 else 0)
+        end = 24.0 + (travel if facing < 0 else 0)
+        while x < end:
+            if _blocky:
+                parts = blocky_car(x, y, road_z, facing, _rng.choice(bodies), *shared)
+            else:
+                if not deck:
+                    deck = painted + ["Taxi", "Cop"]
+                    _rng.shuffle(deck)
+                model = deck.pop()
+                look = car_looks | (_rng.choice(paints) if model in painted else {})
+                parts = [city_prop("Car_" + model, x, y, road_z, 1.3, turn=math.radians(90 * facing), recolour=look)]
+            for o in parts:
+                linear_keys(o, "location", o.location.x, o.location.x + facing * travel, index=0)
+            x += _rng.uniform(8.5, 14)
+    if not night:
+        drifting_clouds(4, (16, 22), (50, 80), 0.4)
+
+
+# ---- rooms: a back wall close behind the actors, so its furniture fills the 9:16 crop. At the
+# usual camera distance about x = -3 to 3 of the wall shows, up to 4 when the camera is far.
+ROOM_BACK = 5.5
+ROOMS = {"indoor-room", "kitchen", "bedroom", "office"}
+
+
+def furnish(name, x, height=None, y=ROOM_BACK, z=0.0, turn=0.0, scale=None, width=None, centre=False, recolour=None):
+    """Places a piece from furniture.blend, sized by `height`, `width` or `scale`, with its
+    back against `y` (or its middle on it, with `centre`). `turn` is in degrees. `recolour`
+    maps the start of material names to replacements."""
+    o = city_prop(name, x, y, z, 1.0, turn=math.radians(turn), file=FURNITURE_FILE)
+    for slot in o.material_slots:
+        for start, new in (recolour or {}).items():
+            if slot.material.name.startswith(start):
+                slot.link = "OBJECT"
+                slot.material = new
+                break
+    lo, hi = ([f(c[k] for c in o.bound_box) for k in range(3)] for f in (min, max))
+    if scale is None:
+        scale = height / (hi[2] - lo[2]) if height else width / (hi[0] - lo[0])
+    o.scale = (scale,) * 3
+    if not centre:
+        o.location.y = y - hi[1] * scale - 0.02
+    return o
+
+
+def glow(x, y, z, energy, color="#ffd9a0", radius=0.15):
+    """A small warm light without shadows, for lamps."""
+    bpy.ops.object.light_add(type="POINT", location=(x, y, z))
+    lamp = bpy.context.object
+    lamp.data.energy, lamp.data.color, lamp.data.shadow_soft_size = energy, srgb(color)[:3], radius
+    lamp.data.use_shadow = False
+    return lamp
+
+
+def room(tod, wall, floor, height=4.6, back_wall=True, ambient="#8d8a92", skirting="#ffffff", evening=0.45):
+    """Floor, walls, ceiling and lighting. `evening` is how strong the room's light is at night."""
+    night = tod == "night"
+    world_flat(ambient if not night else "#2a2d45", 0.6 if not night else 0.4)
+    wall_m = material("wall", wall, rough=0.95)
+    plane("floor", (0, -5, 0), (13, 30), floor)
+    if back_wall:
+        back = plane("back_wall", (0, ROOM_BACK, height / 2), (13, height), wall_m)
+        back.rotation_euler = (math.radians(90), 0, 0)
+        cube("skirting", (0, ROOM_BACK - 0.03, 0.12), (13, 0.08, 0.24), material("skirting", skirting, rough=0.6))
     for side in (-1, 1):
-        w = plane("side_wall", (side * 9, 2, 4), (16, 8), wall_m)
+        w = plane("side_wall", (side * 6.4, -5, height / 2), (30, height), wall_m)
         w.rotation_euler = (math.radians(90), 0, math.radians(90))
-    window_light = "#bfe3ff" if tod != "night" else "#1b2d5a"
-    win = plane("window", (-4.5, 8.95, 4.2), (3.0, 2.2), emissive("window", window_light, 3.0 if tod != "night" else 0.6))
-    win.rotation_euler = (math.radians(90), 0, 0)
-    frame_m = material("frame", "#ffffff", rough=0.5)
-    for dz in (-1.15, 1.15):
-        cube("frame", (-4.5, 8.9, 4.2 + dz), (3.2, 0.1, 0.12), frame_m)
-    cube("frame", (-4.5, 8.9, 4.2), (0.12, 0.1, 2.3), frame_m)
-    # table, lamp, bookshelf, rug
-    wood = material("wood", "#8b5a3c", rough=0.6)
-    cube("table_top", (5, 5.5, 1.5), (2.6, 1.4, 0.12), wood)
-    for dx in (-1.1, 1.1):
-        for dy in (-0.5, 0.5):
-            cube("table_leg", (5 + dx, 5.5 + dy, 0.72), (0.12, 0.12, 1.45), wood)
-    cylinder("lamp_base", (5.6, 5.5, 1.7), (0.15, 0.15, 0.3), material("lamp_base", "#333344"))
-    lamp = cone("lamp_shade", (5.6, 5.5, 2.2), (0.4, 0.4, 0.5), emissive("lamp", "#ffd9a0", 3.0), verts=16)
-    shelf = cube("shelf", (-6.5, 8.4, 2.5), (2.8, 0.6, 5.0), wood)
-    book_m = random_tint("books", "#e63946", "#457b9d")
-    for row in range(3):
-        for i in range(7):
-            cube("book", (-7.6 + i * 0.32, 8.2, 1.2 + row * 1.5), (0.26, 0.5, _rng.uniform(0.7, 1.0)), book_m)
-    plane("rug", (0, 0.8, 0.01), (6, 4), varied("rug", "#7b2cbf", "#c77dff", scale=4.0))
-    bpy.ops.object.light_add(type="AREA", location=(-4.5, 8, 4.2))
-    sun_in = bpy.context.object
-    sun_in.data.energy = 900 if tod != "night" else 120
-    sun_in.data.size = 3
-    sun_in.data.color = srgb(window_light if tod != "night" else "#7aa2ff")[:3]
-    sun_in.rotation_euler = (math.radians(-80), 0, 0)
-    bpy.ops.object.light_add(type="POINT", location=(5.6, 5.5, 2.4))
-    bulb = bpy.context.object
-    bulb.data.energy = 300
-    bulb.data.color = srgb("#ffd9a0")[:3]
-    bpy.ops.object.light_add(type="AREA", location=(0, -6, 5))
-    fill = bpy.context.object
-    fill.data.energy = 250
-    fill.data.size = 8
-    fill.rotation_euler = (math.radians(60), 0, 0)
-    bpy.ops.object.light_add(type="AREA", location=(0, 2, 7.8))
-    ceiling = bpy.context.object
-    ceiling.data.energy = 700 if tod != "night" else 450
-    ceiling.data.size = 10
-    ceiling.data.color = srgb("#fff1dc")[:3]
+    plane("ceiling", (0, -5, height), (13, 30), material("ceiling", "#fbf7ef", rough=1.0))
+    strength = evening if night else 1.0
+    for location, size, energy, tilt, color in (
+        ((-2.0, -4.5, height - 0.5), 4, 420, 58, "#fff1dc"),  # key: on the actors, from the camera side
+        ((0, 2.2, height - 0.15), 5, 260, 0, "#fff1dc"),      # ceiling: evens out the back of the room
+    ):
+        bpy.ops.object.light_add(type="AREA", location=location)
+        area = bpy.context.object
+        area.data.size, area.data.energy = size, energy * strength
+        area.data.color = srgb(color)[:3]
+        area.rotation_euler = (math.radians(tilt), 0, math.radians(-15 if tilt else 0))
+
+
+def outdoors_glass(tod):
+    """What shows in a window: bright sky, or a dark blue night."""
+    return emissive("window_view", "#1b2d5a", 0.5) if tod == "night" else emissive("window_view", "#bfe3ff", 1.6)
+
+
+def window(x, z, width, tod, curtains=None):
+    furnish("Home_Window", x, width=width, z=z, recolour={"Glass": outdoors_glass(tod)})
+    if curtains:
+        cloth = {"Couch_Blue": material("curtains", curtains, rough=0.9)}
+        c = furnish("Home_Curtains", x, scale=1.0, y=ROOM_BACK - 0.12, z=z - 0.35, recolour=cloth)
+        # stretched sideways, so the open gap between them is about as wide as the window
+        c.scale = (width * 2.35 / c.dimensions.x, 0.45, (width * 0.93 + 0.65) / c.dimensions.z)
+        c.location.y = ROOM_BACK - 0.2
+
+
+def picture(x, z, width, height, colors, frame="#f7f3ea"):
+    """A framed abstract print."""
+    y = ROOM_BACK - 0.04
+    cube("frame", (x, y, z), (width, 0.06, height), material("frame", frame, rough=0.6))
+    cube("print", (x, y - 0.03, z), (width * 0.82, 0.03, height * 0.85), material("print", colors[0], rough=0.9))
+    sun = cylinder("print_sun", (x + width * 0.12, y - 0.05, z + height * 0.12), (width * 0.2, width * 0.2, 0.02), material("print_sun", colors[1], rough=0.9), verts=32)
+    sun.rotation_euler.x = math.radians(90)
+    cube("print_hill", (x, y - 0.05, z - height * 0.28), (width * 0.82, 0.02, height * 0.29), material("print_hill", colors[2], rough=0.9))
+
+
+def planks(name, color_a, color_b, gap):
+    """Wooden floorboards running away from the camera."""
+    m = varied(name, color_a, color_b, scale=1.2, rough=0.55)
+    return tiled(m, gap, brick=(3.0, 0.42), mortar=0.008, turn=90, offset=0.37)
+
+
+def tiled(m, gap, brick, mortar, turn=0, offset=0.0, second=None):
+    """Adds joints (colour `gap`) to a floor material, and a second tile colour if given."""
+    nt = m.node_tree
+    base = nt.nodes["Principled BSDF"].inputs["Base Color"]
+    tiles = nt.nodes.new("ShaderNodeTexBrick")
+    tiles.offset = offset
+    for name, value in (("Scale", 1.0), ("Mortar Size", mortar), ("Brick Width", brick[0]), ("Row Height", brick[1])):
+        tiles.inputs[name].default_value = value
+    tiles.inputs["Mortar"].default_value = srgb(gap)
+    place = nt.nodes.new("ShaderNodeNewGeometry")
+    spin = nt.nodes.new("ShaderNodeMapping")
+    spin.inputs["Rotation"].default_value[2] = math.radians(turn)
+    nt.links.new(place.outputs["Position"], spin.inputs["Vector"])
+    nt.links.new(spin.outputs["Vector"], tiles.inputs["Vector"])
+    color = base.links[0].from_socket
+    nt.links.new(color, tiles.inputs["Color1"])
+    if second:
+        tiles.inputs["Color2"].default_value = srgb(second)
+    else:
+        nt.links.new(color, tiles.inputs["Color2"])
+    nt.links.new(tiles.outputs["Color"], base)
+    return m
+
+
+def indoor_room(tod):
+    """Living room."""
+    night = tod == "night"
+    room(tod, "#e9c9a4", planks("floor", "#a8744a", "#b98254", "#7d5230"))
+    for i, (size, color) in enumerate(((2.7, "#f6e3c0"), (2.5, "#4f9a94"), (1.7, "#f6e3c0"), (1.58, "#6fb3ab"))):
+        cylinder("rug", (0, 1.2, 0.01 + i * 0.006), (size, size * 0.8, 0.02), material("rug", color, rough=1.0), verts=64)
+    window(-1.7, 2.0, 1.9, tod, curtains="#e07a5f")
+    furnish("Home_Sofa", -1.7, width=2.9)
+    furnish("Home_Fireplace", 1.75, height=1.75)
+    fire = emissive("fire", "#ff9a3c", 5.0)
+    for dx, h in ((-0.16, 0.3), (0, 0.46), (0.17, 0.34)):
+        cone("flame", (1.75 + dx, ROOM_BACK - 0.55, 0.2 + h / 2), (0.1, 0.06, h), fire, verts=8)
+    glow(1.75, ROOM_BACK - 1.2, 0.6, 60 if night else 20, "#ff9a3c")
+    picture(1.75, 2.75, 1.5, 1.1, ("#f2cc8f", "#e07a5f", "#3d6b6b"))
+    furnish("Home_FloorLamp", 0.3, height=2.5)
+    glow(0.3, ROOM_BACK - 0.8, 2.2, 70 if night else 15)
+    furnish("Home_Monstera", 3.35, height=1.2, y=ROOM_BACK - 0.1)
+    furnish("Home_Bookshelf", 4.6, height=2.6, recolour={"Wood": material("shelf", "#a9683f", rough=0.7)})
+    furnish("Home_ArmChair", -4.4, height=1.4, turn=35, y=ROOM_BACK - 0.7)
+    furnish("Home_CeilingLamp", 0, height=1.0, y=3.2, z=3.6, centre=True)
+
+
+def kitchen(tod):
+    k = 1.05  # this kit's pieces fit together at one shared scale
+    wall_height = 4.0 * k
+    room(tod, "#fbe3d3", tiled(varied("floor", "#f4ead8", "#f9f1e2", scale=0.6, rough=0.4), "#d9cbb4", (0.9, 0.9), 0.012, second="#8fc3d6"),
+         height=wall_height, back_wall=False)
+    glass = {"tiny_treats_1_GLASS": outdoors_glass(tod)}
+    for i in range(-3, 4):
+        furnish("Kitchen_WallWindow" if i == 0 else "Kitchen_Wall", i * 2 * k, scale=k, y=ROOM_BACK + 0.3, recolour=glass)
+    wall = ROOM_BACK - 0.24
+    furnish("Kitchen_Sink", 0, scale=k, y=wall)
+    furnish("Kitchen_Stove", -2 * k, scale=k, y=wall)
+    furnish("Kitchen_Hood", -2 * k, scale=k, y=wall, z=2.25)
+    furnish("Kitchen_Fridge", 2.05 * k, scale=k, y=wall)
+    for side in (-2, 2):
+        furnish("Kitchen_Counter", side * 2 * k, scale=k, y=wall)
+        furnish("Kitchen_Cabinet", side * 2 * k, scale=k, y=wall, z=2.35)
+    top = 1.0 * k
+    for name, x, z in (("Kettle", -2.6, 1.17 * k), ("Pot", -1.65, 1.17 * k), ("Utensils", -0.8, top), ("Toaster", 4.0, top),
+                       ("JarRed", -3.6, top), ("JarBlue", -4.15, top), ("Plates", -4.9, top)):
+        furnish("Kitchen_" + name, x, scale=k, y=wall - 0.55, z=z)
+    furnish("Home_CeilingLamp", 0, height=0.9, y=3.0, z=wall_height - 0.9, centre=True)
+    glow(0, 3.0, wall_height - 1.1, 90 if tod == "night" else 25)
+
+
+def bedroom(tod):
+    night = tod == "night"
+    room(tod, "#a9b8dc", planks("floor", "#c79a6b", "#d6ab7c", "#9c7347"))
+    furnish("Home_Rug", 0, width=5.0, y=1.3, centre=True, turn=0, recolour={
+        "DarkRed": material("rug", "#f1e4d0", rough=1.0), "LightOrange": material("rug_edge", "#e58f8f", rough=1.0)})
+    window(-1.95, 1.75, 1.9, tod, curtains="#f3d27a")
+    furnish("Home_Drawers", -1.95, height=1.05)
+    furnish("Home_SnakePlant", -2.6, height=0.8, z=1.05, y=ROOM_BACK - 0.2)
+    furnish("Home_NightStand", -0.2, height=0.95)
+    furnish("Home_BedsideLamp", -0.2, height=0.65, z=0.95, y=ROOM_BACK - 0.25)
+    glow(-0.2, ROOM_BACK - 0.7, 1.7, 70 if night else 12)
+    furnish("Home_Bed", 1.85, width=2.7, recolour={"Wood": material("bed_wood", "#9a6238", rough=0.7), "Blanked": material("blanket", "#e58f8f", rough=1.0)})
+    picture(1.85, 2.85, 1.6, 1.05, ("#f7d6bf", "#f28482", "#5b7db1"))
+    pine = {"Wood": material("pine", "#b98550", rough=0.7)}
+    furnish("Home_Wardrobe", 4.8, height=3.0, recolour=pine)
+    furnish("Home_Guitar", -3.7, height=1.6)
+    furnish("Home_Football", -3.3, height=0.45, y=3.6)
+    furnish("Home_CeilingLamp", 0, height=1.0, y=3.0, z=3.6, centre=True)
+
+
+def office(tod):
+    room(tod, "#cfdde0", tiled(varied("floor", "#5d7285", "#667d91", scale=2.0, rough=0.95), "#52667a", (1.2, 1.2), 0.01), evening=0.8)
+    furnish("Office_Whiteboard", -1.75, width=2.3, z=1.75)
+    ink = [material(f"ink_{i}", c, rough=0.8) for i, c in enumerate(("#e4572e", "#2e86ab", "#3a9d5d"))]
+    for i, h in enumerate((0.3, 0.52, 0.42, 0.75)):  # a bar chart on the whiteboard
+        cube("bar", (-2.5 + i * 0.27, ROOM_BACK - 0.12, 2.12 + h / 2), (0.17, 0.02, h), ink[i % 3])
+    for i, w in enumerate((0.75, 0.55, 0.68)):
+        cube("line", (-1.4 + w / 2, ROOM_BACK - 0.12, 2.85 - i * 0.25), (w, 0.02, 0.05), ink[i])
+    desk_height = 1.1
+    furnish("Office_Desk", -1.75, height=desk_height, y=ROOM_BACK - 0.15)
+    for name, x, h, back in (("Monitor", -1.75, 0.75, 0.35), ("DeskLamp", -2.55, 0.6, 0.4), ("Books", -0.98, 0.3, 0.4)):
+        furnish("Office_" + name, x, height=h, z=desk_height, y=ROOM_BACK - back)
+    furnish("Office_Chair", -1.55, height=1.45, y=ROOM_BACK - 1.35, turn=150)
+    furnish("Office_FileCabinet", 0.3, height=1.55)
+    furnish("Office_Printer", 0.3, height=0.42, z=1.55, y=ROOM_BACK - 0.08)
+    furnish("Office_Clock", 0.3, height=0.8, z=2.75)
+    window(1.95, 1.75, 1.9, tod)
+    furnish("Office_WaterCooler", 1.55, height=1.95)
+    furnish("Home_Monstera", 2.75, height=1.35, y=ROOM_BACK - 0.05)
+    furnish("Office_Bookshelf", 4.9, height=2.7, recolour={"Wood": material("shelf", "#b98a5e", rough=0.7)})
+    furnish("Office_MessageBoard", -4.2, width=1.8, z=1.8)
+    light = emissive("panel_light", "#ffffff", 2.0)
+    for x in (-1.8, 1.8):
+        cube("panel_light", (x, 3.0, 4.58), (1.8, 0.9, 0.05), light)
+
+
+def park(tod):
+    world_sky(tod)
+    lights(tod)
+    if _blocky:
+        voxel_ground("#5fae3b", "#7a5230")
+    else:
+        ground("#5aa83f", "#86c95a", hills=2.0)
+        # grass on the lawn in front of the path and behind it
+        grass(density=40, patch=((0, -2.6, 0.005), (22, 9)))
+        grass(density=26, patch=((0, 15.5, 0.005), (36, 17)))
+    path = tiled(varied("path", "#cbb490", "#dcc7a4", scale=0.6), "#a8906c", (0.9, 0.6), 0.015, offset=0.5)
+    plane("path", (0, 4.5, 0.012), (90, 4.6), path)
+    furnish("Park_Fountain", -0.1, height=3.4, y=9.0, centre=True, recolour={"Fountain1": material("fountain", "#c9c4b8", rough=0.8)})
+    pool = material("pool", "#5cc3dc", rough=0.08)
+    cylinder("pool_edge", (-0.1, 9.0, 0.16), (1.9, 1.9, 0.36), material("pool_edge", "#b5ae9f", rough=0.9), verts=28)
+    cylinder("pool", (-0.1, 9.0, 0.2), (1.7, 1.7, 0.32), pool, verts=28)
+    drop = template(ico("drop", (0, 0, 0), (0.035, 0.035, 0.07), material("drop", "#e8f9ff", rough=0.1), subdivisions=1), base_at_zero=False)
+    drifting("fountain_drops", drop, 70, (-0.95, 8.2, 0.4), (0.75, 9.8, 2.3), (0, 0, -1.8), seed=12)
+    furnish("Park_Gazebo", 6.2, height=5.6, y=16, centre=True)
+    wood = {"Bench1": material("bench", "#a8683a", rough=0.8)}
+    for x in (2.5, -5.6, 8.0):
+        furnish("Park_Bench", x, height=0.65, y=6.3, recolour=wood)
+    for i, x in enumerate((-2.3, 3.9, -6.2, 8.8)):
+        furnish("Park_Lamp", x, height=2.1, y=6.7, recolour={"GardenLamp1": emissive("park_lamp", "#ffe2a0", 5.0)} if tod == "night" else None)
+        if tod == "night" and i < 3:
+            glow(x, 6.0, 1.9, 70)
+    furnish("Park_BirdHouse", -3.3, height=2.3, y=7.0)
+    for x, y in ((3.4, 8.2), (2.6, 9.6), (-3.0, 9.4), (6.4, 8.0), (-7.5, 7.8)):
+        furnish("Park_Flowers", x, height=_rng.uniform(0.6, 0.85), y=y, turn=_rng.uniform(0, 360), centre=True)
+    for x, y in ((-7, 13), (1.2, 15), (3.6, 21), (-3.8, 18), (11.5, 14), (-13, 17), (15, 20), (-9, 24)):
+        tree(x + _rng.uniform(-0.8, 0.8), y, scale=1.15)
+    if tod != "night":
+        drifting_clouds(5, (12, 18), (40, 60), 0.4)
+    else:
+        fireflies()
 
 
 def space(tod):
@@ -1048,12 +1440,17 @@ SETTINGS = {
     "desert": desert,
     "snow": snow,
     "cave": cave,
+    "city-street": city_street,
+    "park": park,
     "indoor-room": indoor_room,
+    "kitchen": kitchen,
+    "bedroom": bedroom,
+    "office": office,
     "space": space,
 }
 
 # sets that ignore time of day (they have their own lighting)
-INDOOR_LIKE = {"underwater", "cave", "indoor-room", "space"}
+INDOOR_LIKE = {"underwater", "cave", "space"} | ROOMS
 
 # what old scene specs (no `setting`) get, so earlier jobs still render
 DEFAULT_BY_STYLE = {"minecraft": "meadow", "roblox": "meadow", "animal": "meadow", "human": "meadow"}
@@ -1071,7 +1468,7 @@ def build(setting, time_of_day, style, frames, fps, seed):
         raise ValueError(f"unknown setting {setting!r}; known: {', '.join(SETTINGS)}")
     tod = time_of_day if time_of_day in LIGHT else "day"
     if setting in INDOOR_LIKE:
-        tod = "night" if (setting == "indoor-room" and time_of_day == "night") else "day"
+        tod = "night" if (setting in ROOMS and time_of_day == "night") else "day"
     edit = bpy.context.preferences.edit
     previous = edit.keyframe_new_interpolation_type
     edit.keyframe_new_interpolation_type = "LINEAR"  # set motion (waves, clouds) runs at constant speed

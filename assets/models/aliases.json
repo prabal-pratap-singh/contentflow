@@ -21,5 +21,10 @@
   "animal/pufferfish": ["puffer", "blowfish"],
   "animal/anglerfish": ["angler", "deep-sea-fish"],
   "animal/betta-fish": ["betta", "siamese-fighting-fish"],
-  "animal/koi": ["carp", "koi-fish"]
+  "animal/koi": ["carp", "koi-fish"],
+  "animal/dolphin": ["bottlenose-dolphin", "porpoise"],
+  "animal/whale": ["blue-whale", "humpback-whale"],
+  "animal/manta-ray": ["manta", "stingray", "ray"],
+  "animal/snake": ["cobra", "python", "viper"],
+  "animal/spider": ["tarantula"]
 }

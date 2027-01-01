@@ -32,7 +32,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R
 }
 
 /**
- * Turns an approved script into a silent square master video.
+ * Turns an approved script into a silent master video.
  * Uses the cast chosen in the CASTING step, then renders
  * each scene with the best available renderer, falling back down the chain.
  */
@@ -56,14 +56,18 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
     const renderers = await this.availableRenderers(ctx);
     ctx.log(`renderers: ${renderers.map((r) => r.name).join(' → ')}`);
 
-    const { fps, masterSize } = ctx.config.render;
+    const { fps, masterSize, masterWidth } = ctx.config.render;
     const redo = new Set(input.rerenderScenes ?? []);
     const prev = new Map((input.previous?.scenes ?? []).map((s) => [s.sceneId, s]));
 
     const scenes = await mapLimit(script.scenes, 2, async (scene): Promise<RenderedScene> => {
       const kept = prev.get(scene.id);
-      if (kept && !redo.has(scene.id) && input.rerenderScenes) return kept;
-      const spec = this.sceneSpec(scene, script, casting, modelPaths, fps, masterSize);
+      const spec = { ...this.sceneSpec(scene, script, casting, modelPaths, fps, masterSize), width: masterWidth };
+      if (kept && !redo.has(scene.id) && input.rerenderScenes) {
+        // clips of another size (the settings changed since) can't be joined with the new ones
+        const old = await probe(kept.path).catch(() => undefined);
+        if (old?.width === masterWidth && old.height === masterSize) return kept;
+      }
       const out = join(ctx.workdir, 'scenes', `${scene.id}.${Date.now().toString(36)}.mp4`);
       let lastErr: unknown;
       // On QA re-render, skip the renderer that produced the bad take if there's an alternative.
