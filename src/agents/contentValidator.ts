@@ -56,7 +56,7 @@ Return {"issues":[{"severity":"block"|"warn","rule":string,"platform":"instagram
     const out: ValidationIssue[] = [];
     const texts: [string | undefined, string][] = [
       [undefined, script.title], [undefined, script.hook], [undefined, script.cta], [undefined, script.description],
-      ...script.scenes.flatMap((s) => [[s.id, s.narration], [s.id, s.onScreenText ?? ''], [s.id, s.visual]] as [string, string][]),
+      ...script.scenes.flatMap((s) => [[s.id, s.narration], [s.id, s.onScreenText ?? ''], [s.id, s.visual], ...(s.effects ?? []).map((e) => [s.id, e.label ?? ''])] as [string, string][]),
     ];
     for (const [sceneId, text] of texts) {
       for (const re of CONTENT_POLICY.bannedPhrases) {

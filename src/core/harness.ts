@@ -15,7 +15,7 @@ import { logger } from './logger.js';
 import { JobQueue } from './queue.js';
 import type {
   AudioArtifact, CastingPlan, ContentBrief, FinalVideo, Job, JobEvent, JobState, Platform,
-  PlatformPackage, PublishResult, QACheck, QAReport, Script, ValidationReport, VideoArtifact,
+  PlatformPackage, PublishResult, QACheck, QAReport, Script, ValidationReport, VideoArtifact, VoiceArtifact,
 } from './types.js';
 
 export interface HarnessDeps {
@@ -35,10 +35,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * The orchestrator. Owns the job state machine, persistence, retries, the
  * feedback loops between agents, the final verification and publishing.
  *
- *  CREATED → SCRIPTING ⇄ VALIDATING → CASTING → RENDERING → AUDIO → QA ─┬→ PACKAGING → FINAL_REVIEW → (AWAITING_APPROVAL) → PUBLISHING → DONE
- *                 ↑ rejected w/ feedback                   ↑   ↑           │
- *                                                          │   └─ redo audio ┤
- *                                                          └── rerender scenes┘
+ *  CREATED → SCRIPTING ⇄ VALIDATING → CASTING → VOICING → RENDERING → AUDIO → QA ─┬→ PACKAGING → FINAL_REVIEW → (AWAITING_APPROVAL) → PUBLISHING → DONE
+ *                 ↑ rejected w/ feedback             ↑          ↑           │
+ *                                                    │          └─ redo mix ┤
+ *                                                    └─── rerender scenes ──┘
  */
 export class Harness {
   private agents = new Map<string, Agent<any, any>>();
@@ -157,15 +157,31 @@ export class Harness {
         a.casting = await this.callAgent<unknown, CastingPlan>(job, 'model-director', {
           script: a.script, brief: job.brief,
         });
-        return this.transition(job, 'RENDERING', `cast ${a.casting.style}: ${a.casting.cast.length} character(s)`);
+        return this.transition(job, 'VOICING', `cast ${a.casting.style}: ${a.casting.cast.length} character(s)`);
+      }
+
+      case 'VOICING': {
+        // Before rendering: the speech decides how long the scenes are and when things happen in them.
+        const out = await this.callAgent<unknown, { voice: VoiceArtifact; script: Script }>(job, 'voice-recorder', {
+          brief: job.brief, script: a.script,
+        });
+        a.voice = out.voice;
+        a.script = out.script;
+        const seconds = out.script.scenes.reduce((t, s) => t + s.durationSec, 0);
+        return this.transition(job, 'RENDERING', `narration recorded (${seconds.toFixed(1)}s)`);
       }
 
       case 'RENDERING': {
         // Jobs saved before CASTING existed can be sitting in RENDERING without a cast.
         if (!a.casting) return this.transition(job, 'CASTING', 'no saved cast');
+        // Jobs from before VOICING: the lengths of all scenes change, so none of their clips can be kept.
+        if (!a.voice) {
+          job.pendingFeedback = undefined;
+          return this.transition(job, 'VOICING', 'no recorded narration');
+        }
         const rerender = job.pendingFeedback?.stage === 'RENDERING' ? job.pendingFeedback.rerenderScenes : undefined;
         const out = await this.callAgent<unknown, { video: VideoArtifact }>(job, 'video-generator', {
-          brief: job.brief, script: a.script, previous: a.video, casting: a.casting, rerenderScenes: rerender,
+          brief: job.brief, script: a.script, previous: a.video, casting: a.casting, voice: a.voice, rerenderScenes: rerender,
         });
         a.video = out.video;
         job.pendingFeedback = undefined;
@@ -173,8 +189,9 @@ export class Harness {
       }
 
       case 'AUDIO': {
+        if (!a.voice) return this.transition(job, 'VOICING', 'no recorded narration');
         const out = await this.callAgent<unknown, { audio: AudioArtifact; final: FinalVideo }>(job, 'audio-generator', {
-          brief: job.brief, script: a.script, video: a.video,
+          brief: job.brief, script: a.script, video: a.video, voice: a.voice,
         });
         a.audio = out.audio;
         a.final = out.final;

@@ -1,7 +1,8 @@
 import type { Agent, AgentContext } from '../core/agent.js';
-import type { ContentBrief, Script } from '../core/types.js';
+import type { ContentBrief, SceneEffect, Script } from '../core/types.js';
 import { CONTENT_POLICY } from '../policies/platformGuidelines.js';
 import { VIDEO_STYLES } from '../policies/videoStyles.js';
+import { EFFECTS, MAX_EFFECTS, MAX_LABEL, SHAPES, effectsProblem } from '../policies/effects.js';
 import { SCENE_SETTINGS, SETTING_NAMES, TIMES_OF_DAY } from '../policies/sceneSettings.js';
 import { listMusicChoices, type GenreMoods } from '../services/musicLibrary.js';
 
@@ -25,6 +26,13 @@ Rules:
 - Give each character 1–3 actions per scene, in the order they happen; about one per 2–3 seconds
   (e.g. walk, look-around, talk). They follow the narration: who speaks or explains ends with talk. They share the
   scene's time, so a 3 s scene has room for one or two. get-up starts lying down, so it can only come first.
+- An action that belongs to a word starts on it: { "do": "point", "at": "rainbow" }, with "at" copied from that
+  scene's narration. Use it for gestures and reactions (point, jump, nod, throw), not for every action.
+- Show what the narration is about with effects from the list below, 0–${MAX_EFFECTS} per scene and in most scenes at least one.
+  Each starts "at" the word that names it, so the viewer sees it when they hear it. Introduce an object before a
+  light-beam, arrow or sparkles that belong to it. Effects above the characters are only seen in a wide shot.
+- "visual" describes only what the characters, setting, actions and effects of the scene can show. Nothing else
+  appears on screen, so don't promise more.
 - Film each scene in 1–3 shots of at least 2 s. "wide" shows everybody, "medium" one character from the waist up,
   "close-up" its face; "on" names that character. Start a new place with a wide shot, show feelings and punchlines
   in close-up, and use wide for actions of the whole body (jump, dance, run, throw). Vary the shots between scenes.
@@ -41,7 +49,9 @@ function schema(withMusic: boolean) {
   "hook": string,
   "characters": [{ "name": string, "description": string, "kind": string }],
   "scenes": [{ "id": "s1", "durationSec": number, "narration": string, "visual": string,
-               "characters": string[], "actions": { "<character name>": ["<action>", ...] },
+               "characters": string[], "actions": { "<character name>": ["<action>" | { "do": "<action>", "at": "<word>" }, ...] },
+               "effects": [{ "effect": string, "at": "<word of the narration>", "until"?: "<word>",
+                             "on"?: "left"|"center"|"right"|"<character name>", "show"?: string, "label"?: string, "split"?: boolean }],
                "shots": [{ "view": "wide"|"medium"|"close-up", "on": "<character name, not for wide>",
                            "move": "static"|"push-in"|"orbit"|"pan-left"|"pan-right" }], "onScreenText": string,
                "setting": string, "timeOfDay": "day"|"sunset"|"night" }],
@@ -56,6 +66,14 @@ const SETTINGS_LIST = [
   `\nSettings (scene.setting must be one of these names):`,
   ...Object.entries(SCENE_SETTINGS).map(([name, about]) => `- ${name}: ${about}`),
   `timeOfDay changes the light outdoors (day, sunset, night); underwater, cave, space and spaceship have their own light.`,
+].join('\n');
+
+/** The effects the renderer can show, with what each is for. */
+const EFFECTS_LIST = [
+  `\nEffects (effect.effect must be one of these names):`,
+  ...Object.entries(EFFECTS).map(([name, about]) => `- ${name}: ${about}`),
+  `"show" must be one of: ${SHAPES.join(', ')}. "label" has at most ${MAX_LABEL} characters.`,
+  `They stay until the end of the scene unless "until" names the word after which they go.`,
 ].join('\n');
 
 /** Tells the model which music folders exist, e.g. "- children: bright, calm, happy". */
@@ -85,6 +103,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       `Visual style of the whole video: ${VIDEO_STYLES[brief.style].look}`,
       previous && feedback ? `\nThe previous draft was REJECTED by content review.\nPrevious draft:\n${JSON.stringify(previous)}\n\nReviewer feedback (fix ALL of it):\n${feedback}` : '',
       SETTINGS_LIST,
+      EFFECTS_LIST,
       withMusic ? musicInstructions(musicChoices) : '',
       `\nReturn JSON matching:\n${schema(withMusic)}`,
     ].filter(Boolean).join('\n');
@@ -93,7 +112,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       task: 'script.write',
       system: SYSTEM,
       prompt,
-      maxTokens: 6000,
+      maxTokens: 8000,
       reasoning: 'medium',
       validate: (s) => validateScript(s, brief) ?? validateMusic(s, musicChoices),
       mock: () => mockScript(brief, version, musicChoices),
@@ -123,6 +142,8 @@ function validateScript(s: Omit<Script, 'version'>, brief: ContentBrief): string
     const wps = sc.narration.split(/\s+/).length / sc.durationSec;
     if (wps < 1.6 || wps > 3.4) return `${sc.id}: narration pace ${wps.toFixed(1)} words/s — keep it between 1.6 and 3.4 (adjust durationSec or the line)`;
   }
+  const effects = s.scenes.map(effectsProblem).filter(Boolean);
+  if (effects.length) return effects.join('; ');
   const total = totalDuration(s);
   if (Math.abs(total - brief.targetDurationSec) > brief.targetDurationSec * 0.25) {
     return `total duration ${total}s is too far from target ${brief.targetDurationSec}s`;
@@ -152,12 +173,12 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
     : { name: 'Bix', kind: 'blocky-kid', description: 'a cheerful blocky kid with a red cap and backpack' };
   const sidekick = { name: 'Professor Pip', kind: 'owl', description: 'a tiny wise owl wearing round glasses' };
   const home = cartoon ? 'underwater' : 'meadow';
-  const beats = [
-    { narration: `Wait — did you know this about ${t.toLowerCase()}? Most people get it wrong.`, visual: `${hero.name} freezes mid-step and stares at camera`, act: 'look-around', cam: 'push-in', text: 'Wait… what?' },
-    { narration: `${sidekick.name} explains the first big reason, and it is stranger than you think.`, visual: `${sidekick.name} lands on a branch and points at a floating diagram`, act: 'point', cam: 'orbit', text: 'Reason #1' },
-    { narration: `Here is the second clue. It changes everything about how we see it.`, visual: `${hero.name} walks through a glowing tunnel of facts`, act: 'walk', cam: 'pan-left', text: 'Reason #2' },
+  const beats: { narration: string; visual: string; act: string; cam: string; text: string; fx?: SceneEffect[] }[] = [
+    { narration: `Wait — did you know this about ${t.toLowerCase()}? Most people get it wrong.`, visual: `${hero.name} freezes mid-step and stares at camera`, act: 'look-around', cam: 'push-in', text: 'Wait… what?', fx: [{ effect: 'question-mark', at: 'wrong', on: hero.name }] },
+    { narration: `${sidekick.name} explains the first big reason, and it is stranger than you think.`, visual: `${sidekick.name} lands on a branch and points at a floating diagram`, act: 'point', cam: 'orbit', text: 'Reason #1', fx: [{ effect: 'picture', at: 'first', show: 'light-bulb', label: '#1' }] },
+    { narration: `Here is the second clue. It changes everything about how we see it.`, visual: `${hero.name} walks through a glowing tunnel of facts`, act: 'walk', cam: 'pan-left', text: 'Reason #2', fx: [{ effect: 'object', at: 'clue', show: 'magnifying-glass' }, { effect: 'sparkles', at: 'changes' }] },
     { narration: `Scientists think this helped them survive for millions of years.`, visual: `Both characters watch a timeline animate across the sky`, act: 'idle', cam: 'static', text: 'Millions of years' },
-    { narration: `So next time someone asks, you will know the real answer.`, visual: `${hero.name} high-fives ${sidekick.name}`, act: 'wave', cam: 'push-in', text: 'Now you know' },
+    { narration: `So next time someone asks, you will know the real answer.`, visual: `${hero.name} high-fives ${sidekick.name}`, act: 'wave', cam: 'push-in', text: 'Now you know', fx: [{ effect: 'rainbow', at: 'know' }] },
     { narration: `There is even more to this story, and it gets weirder.`, visual: `Camera pulls back to reveal a huge world`, act: 'jump', cam: 'orbit', text: 'Part 2 soon' },
   ];
   // pace each scene to its narration (~2.5 words/s) and repeat beats until the target length
@@ -171,6 +192,7 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
       id: `s${i + 1}`, durationSec, narration: b.narration, visual: b.visual, characters: chars,
       actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? [b.act, 'talk'] : ['idle', 'talk']])),
       shots: [{ view: 'wide', move: b.cam as 'static' }, { view: i % 3 ? 'medium' : 'close-up', on: chars[chars.length - 1], move: 'push-in' }], onScreenText: b.text,
+      effects: b.fx,
       setting: i === 3 ? 'beach' : home, timeOfDay: i === 4 ? 'sunset' : 'day',
     });
   }

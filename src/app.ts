@@ -8,6 +8,7 @@ import { PlatformPackagerAgent } from './agents/platformPackager.js';
 import { ScriptWriterAgent } from './agents/scriptWriter.js';
 import { VideoGeneratorAgent } from './agents/videoGenerator.js';
 import { VideoQAAgent } from './agents/videoQA.js';
+import { VoiceRecorderAgent } from './agents/voiceRecorder.js';
 import { Harness } from './core/harness.js';
 import { FileJobStore } from './core/jobStore.js';
 import { AnthropicLLM, MockLLM, OpenAICompatibleLLM, SnapmintLLMLite, type LLM } from './llm/llm.js';
@@ -67,7 +68,8 @@ export function buildHarness() {
       new AIVideoRenderer(config.render.aiVideo),
       new MockRenderer(), // dry-run only
     ]),
-    new AudioGeneratorAgent(tts),
+    new VoiceRecorderAgent(tts),
+    new AudioGeneratorAgent(),
     new VideoQAAgent(),
     new PlatformPackagerAgent('instagram'),
     new PlatformPackagerAgent('youtube'),

@@ -1,6 +1,7 @@
 // Shared domain types. Every agent consumes/produces these, and the harness
 // persists them on the Job so any stage can be resumed after a crash.
 
+import type { EffectName, ShapeName } from '../policies/effects.js';
 import type { SceneSetting, TimeOfDay } from '../policies/sceneSettings.js';
 
 export type Platform = 'instagram' | 'youtube';
@@ -17,6 +18,26 @@ export interface Shot {
   /** Whom a medium shot or close-up shows. */
   on?: string;
   move?: CameraMove;
+}
+
+/** Something a character does; `at` is the word of the narration it starts on. */
+export type SceneAction = string | { do: string; at?: string };
+
+/** Something that happens in a scene besides the characters' actions (src/policies/effects.ts). */
+export interface SceneEffect {
+  effect: EffectName;
+  /** The word of the narration it starts on. Missing → from the start of the scene. */
+  at?: string;
+  /** The word after which it goes away. Missing → it stays. */
+  until?: string;
+  /** left, center, right or a character. */
+  on?: string;
+  /** What an object or picture shows. */
+  show?: ShapeName;
+  /** Short text on a picture. */
+  label?: string;
+  /** light-beam: comes out as a fan of colours. */
+  split?: boolean;
 }
 
 export interface ContentBrief {
@@ -39,7 +60,8 @@ export interface Scene {
   /** Character names referenced in this scene (must exist in Script.characters). */
   characters: string[];
   /** What each character does, one after the other, e.g. { "Ollie": ["walk", "look-around", "talk"] }. Older scripts have one verb. */
-  actions?: Record<string, string | string[]>;
+  actions?: Record<string, SceneAction | SceneAction[]>;
+  effects?: SceneEffect[];
   /** Camera move of a scene without `shots` (older scripts). */
   camera?: CameraMove;
   /** The shots of the scene, in order. Missing → planned by src/policies/shots.ts. */
@@ -137,6 +159,27 @@ export interface VideoArtifact {
   scenes: RenderedScene[];
 }
 
+/** A word of the narration and when it's said, in seconds. */
+export interface SpokenWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface SceneVoice {
+  sceneId: string;
+  path: string;
+  /** Silence before the recording starts. */
+  leadInSec: number;
+  /** Timed from the start of the scene, lead-in included. */
+  words: SpokenWord[];
+}
+
+/** The narration, recorded before rendering. */
+export interface VoiceArtifact {
+  scenes: SceneVoice[];
+}
+
 export interface Caption {
   start: number;
   end: number;
@@ -205,6 +248,7 @@ export type JobState =
   | 'SCRIPTING'
   | 'VALIDATING'
   | 'CASTING' // Model Director
+  | 'VOICING' // Voice Recorder
   | 'RENDERING' // Video Generator
   | 'AUDIO'
   | 'QA'
@@ -236,6 +280,7 @@ export interface Job {
     script?: Script;
     validation?: ValidationReport;
     casting?: CastingPlan;
+    voice?: VoiceArtifact;
     video?: VideoArtifact;
     audio?: AudioArtifact;
     final?: FinalVideo;

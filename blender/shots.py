@@ -52,14 +52,14 @@ def fit_distance(points, yaws=(0.0,), shifts=(0.0,)):
     return min(need, MAX_DISTANCE)
 
 
-def wide(points, move):
-    """Everybody in the picture."""
+def wide(points, move, room=1.0):
+    """Everybody in the picture. More `room` leaves space around them."""
     distance = fit_distance(
         points,
         yaws=(-ORBIT, 0.0, ORBIT) if move == "orbit" else (0.0,),
         shifts=(-PAN, PAN) if move in ("pan-left", "pan-right") else (0.0,),
     )
-    return dict(aim=AIM, distance=distance, lens=LENS, up=0.6, yaw=0.0, push=1.35, orbit=ORBIT, pan=PAN)
+    return dict(aim=AIM, distance=distance * room, lens=LENS, up=0.6, yaw=0.0, push=1.35, orbit=ORBIT, pan=PAN)
 
 
 def near(view, subject, blocked):

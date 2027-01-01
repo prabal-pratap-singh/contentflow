@@ -5,8 +5,8 @@ it writes the script, validates it, casts 3D models, renders the video, adds aud
 cuts platform-specific parts and publishes them.
 
 ```
-topic → Script Writer ⇄ Content Validator → Model Director (3D library on S3) → Video Generator
-      → Audio Generator → Video QA ⇄ (re-render / redo audio) → IG Packager ∥ YT Packager
+topic → Script Writer ⇄ Content Validator → Model Director (3D library on S3) → Voice Recorder
+      → Video Generator → Audio Generator → Video QA ⇄ (re-render / redo audio) → IG Packager ∥ YT Packager
       → Harness final review → [human approve] → publish
 ```
 
@@ -75,7 +75,7 @@ src/
   policies/    platform specs + content policy (edit these, not the agents)
   llm/         Anthropic client + offline mock
 blender/       make_character.py (procedural rigged people and animals), render_scene.py,
-               acting.py (several actions per scene), shots.py (camera)
+               acting.py (several actions per scene), shots.py (camera), effects.py (rain, rainbow, objects…)
 ```
 
 ## Notes and caveats
@@ -96,6 +96,13 @@ blender/       make_character.py (procedural rigged people and animals), render_
   Sets live in `blender/sets.py`; their names and descriptions in `src/policies/sceneSettings.ts`.
 - **Actions and shots.** In a script, each character has a list of `actions` per scene, played one after the
   other (`blender/acting.py`), and each scene has 1–3 `shots` (wide, medium, close-up; `blender/shots.py`).
+  An action can start on a word of the narration: `{ "do": "point", "at": "rainbow" }`.
   Scenes without shots get a simple plan from `src/policies/shots.ts`. Older scripts still render.
+- **Voice first.** The narration is recorded before rendering (`VOICING`). Its length decides how long each scene
+  is, so a video can come out a bit longer or shorter than `--duration`. Takes are kept in `data/work/<jobId>/voice/`
+  and reused on a retry.
+- **Effects.** A scene can have up to 3 `effects` (rain, rainbow, light-beam, sparkles, arrow, question-mark, object,
+  picture), each starting on a word. Their names and what the script-writer reads are in `src/policies/effects.ts`,
+  how they're built in `blender/effects.py`. A close-up in which an effect would be out of view becomes a wide shot.
 - The Blender scripts have not been run in CI. Expect to tune them on your
   machine (camera framing, lighting, the EEVEE engine name).

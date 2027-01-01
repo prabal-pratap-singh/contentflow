@@ -17,6 +17,7 @@ import { join, resolve } from 'node:path';
 import { config } from '../config.js';
 import type { RealSize, Shot, VideoStyle } from '../core/types.js';
 import { BODY_NAMES, parseStyle, type Body } from '../policies/videoStyles.js';
+import { SHAPES, type TimedEffect } from '../policies/effects.js';
 import { SETTING_NAMES, type SceneSetting, type TimeOfDay } from '../policies/sceneSettings.js';
 import { ffmpeg, hasBinary, hasFilter, run } from '../services/ffmpeg.js';
 import type { SceneSpec } from '../services/renderers/renderer.js';
@@ -40,7 +41,7 @@ interface Case {
   /** Who is in it, from left to right. */
   cast: Body[];
   /** Several actions and shots, in a clip long enough to show them all. */
-  story?: { seconds: number; actions: string[][]; shots: Shot[] };
+  story?: { seconds: number; /** Fewer frames for a case that only has to show what things look like. */ fps?: number; actions: string[][]; starts?: (number | null)[][]; shots: Shot[]; effects?: TimedEffect[] };
 }
 
 const PAIR: Body[] = ['person', 'quadruped'];
@@ -65,6 +66,45 @@ const STORIES: Case[] = [
   },
 ];
 
+/** Every effect, in the open and under a roof, and everything an object can show. */
+const WITH_EFFECTS: Case[] = [
+  {
+    name: 'effects-rainbow', style: 'cartoon', setting: 'meadow', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 6, actions: [['idle', 'point'], ['idle', 'jump']], starts: [[null, 2.5], [null, 3.5]], shots: [{ view: 'wide' }, { view: 'close-up', on: 'B' }],
+      effects: [{ effect: 'rain', start: 0, end: 2.2 }, { effect: 'rainbow', start: 2.5 }, { effect: 'sparkles', on: 'B', start: 3.5 }],
+    },
+  },
+  {
+    name: 'effects-light', style: 'cartoon', setting: 'sky', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 6, actions: [['talk', 'point'], ['look-around']], starts: [[null, 2]], shots: [{ view: 'wide', move: 'push-in' }],
+      effects: [{ effect: 'object', show: 'raindrop', start: 0.5 }, { effect: 'light-beam', split: true, start: 2 }, { effect: 'arrow', start: 4 }],
+    },
+  },
+  {
+    name: 'effects-roblox', style: 'roblox', setting: 'office', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 5, actions: [['talk']], shots: [{ view: 'medium', on: 'A' }, { view: 'wide', move: 'orbit' }],
+      effects: [{ effect: 'question-mark', on: 'A', start: 0.5 }, { effect: 'picture', show: 'coin', label: '50%', on: 'right', start: 2.5 }],
+    },
+  },
+  {
+    name: 'effects-minecraft', style: 'minecraft', setting: 'cave', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 4, actions: [['walk', 'talk']], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'rainbow', start: 0.5 }, { effect: 'arrow', on: 'B', start: 1.5 }, { effect: 'sparkles', start: 2 }],
+    },
+  },
+  {
+    name: 'effects-shapes', style: 'cartoon', setting: 'beach', timeOfDay: 'sunset', cast: ['person'],
+    story: {
+      seconds: SHAPES.length, fps: 4, actions: [['talk']], shots: [{ view: 'wide' }],
+      effects: SHAPES.map((show, i) => ({ effect: 'object', show, start: i, end: i + 1 })),
+    },
+  },
+];
+
 /** Every set by day in one style, with a person and an animal (sea animals underwater). */
 function setsIn(style: VideoStyle): Case[] {
   return SETTING_NAMES.map((setting) => ({
@@ -78,6 +118,7 @@ function allCases(): Case[] {
   return [
     ...setsIn('cartoon'),
     ...STORIES,
+    ...WITH_EFFECTS,
     { name: 'meadow-sunset', style: 'cartoon', setting: 'meadow', timeOfDay: 'sunset', cast: ['bird', 'bug'] },
     { name: 'forest-night', style: 'cartoon', setting: 'forest', timeOfDay: 'night', cast: ['snake', 'bird'] },
     { name: 'roblox-meadow', style: 'roblox', setting: 'meadow', timeOfDay: 'day', cast: PAIR },
@@ -157,13 +198,14 @@ function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: n
     width: Math.round((size * config.render.masterWidth) / config.render.masterSize / 2) * 2,
     actors: c.cast.map((body, i) => ({
       name: 'AB'[i], modelPath: models.get(`${c.style}-${body}`)!, size: CHARACTERS[body].size,
-      actions: (c.story?.actions ?? walkAndTalk)[i], position: { x: c.cast.length === 1 ? 0 : i ? 0.35 : -0.35, z: 0.5 },
+      actions: (c.story?.actions ?? walkAndTalk)[i] ?? ['idle'], starts: c.story?.starts?.[i], position: { x: c.cast.length === 1 ? 0 : i ? 0.35 : -0.35, z: 0.5 },
     })),
     environment: c.setting,
     setting: c.setting,
     timeOfDay: c.timeOfDay,
     camera: 'orbit',
     shots: c.story?.shots,
+    effects: c.story?.effects,
     prompt: '',
   };
 }
@@ -177,7 +219,7 @@ async function renderScene(spec: SceneSpec, out: string) {
 }
 
 async function grabStill(video: string, png: string) {
-  await ffmpeg(['-sseof', '-0.2', '-i', video, '-frames:v', '1', '-vf', `scale=${CELL_W}:${CELL_H}:force_original_aspect_ratio=decrease,pad=${CELL_W}:${CELL_H}:-1:-1`, png]);
+  await ffmpeg(['-sseof', '-0.3', '-i', video, '-frames:v', '1', '-vf', `scale=${CELL_W}:${CELL_H}:force_original_aspect_ratio=decrease,pad=${CELL_W}:${CELL_H}:-1:-1`, png]);
   return png;
 }
 
@@ -201,7 +243,7 @@ async function runCase(c: Case, models: Map<string, string>, root: string, opts:
       result.still = await grabStill(join(dir, 'frames-11.mp4'), join(dir, 'still.png'));
     } else {
       const video = join(dir, 'scene.mp4');
-      result.renderSeconds = await renderScene(sceneSpec(c, models, CELL_H, Math.round((c.story?.seconds ?? 1) * fps), fps), video);
+      result.renderSeconds = await renderScene(sceneSpec(c, models, CELL_H, Math.round((c.story?.seconds ?? 1) * (c.story?.fps ?? fps)), c.story?.fps ?? fps), video);
       result.still = await grabStill(video, join(dir, 'still.png'));
     }
     result.ok = true;
@@ -250,7 +292,7 @@ function report(results: CaseResult[], opts: Options, sheet: string | undefined)
       lines.push(`| ${r.name} | ${r.ok ? 'yes' : 'NO'} | ${r.startupSeconds?.toFixed(1) ?? '-'}s | ${r.secondsPerFrame?.toFixed(2) ?? '-'}s | ${est ? `${est.toFixed(1)} min` : '-'} | ${est === undefined ? '-' : est <= budget ? 'within' : 'OVER'} |`);
     }
   } else {
-    lines.push('| Case | OK | Render (1 s clip, stories 5–6 s) |', '|---|---|---|');
+    lines.push('| Case | OK | Render (1 s clip, stories 4–16 s) |', '|---|---|---|');
     for (const r of results) lines.push(`| ${r.name} | ${r.ok ? 'yes' : 'NO'} | ${r.renderSeconds?.toFixed(1) ?? '-'}s |`);
   }
   for (const r of results.filter((x) => !x.ok)) lines.push('', `**${r.name} failed:**`, '```', r.error ?? '', '```');

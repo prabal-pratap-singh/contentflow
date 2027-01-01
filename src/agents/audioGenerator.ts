@@ -1,61 +1,54 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Agent, AgentContext } from '../core/agent.js';
-import type { AudioArtifact, Caption, ContentBrief, FinalVideo, Script, VideoArtifact } from '../core/types.js';
+import { NonRetryableError, type Agent, type AgentContext } from '../core/agent.js';
+import type { AudioArtifact, Caption, ContentBrief, FinalVideo, Script, SpokenWord, VideoArtifact, VoiceArtifact } from '../core/types.js';
 import { ffmpeg, probe, srtTime } from '../services/ffmpeg.js';
 import { pickTrack } from '../services/musicLibrary.js';
-import type { TTS } from '../services/tts/tts.js';
 
 interface Input {
   brief: ContentBrief;
   script: Script;
   video: VideoArtifact;
+  voice: VoiceArtifact;
 }
 
-const MAX_SPEEDUP = 1.2;
-const LEAD_IN = 0.15; // breathing room at the start of each scene
+const CAPTION_WORDS = 5;
+
+/** Short captions that appear when their first word is said and stay until the next one. */
+export function captionsFor(words: SpokenWord[], offset: number): Caption[] {
+  const out: Caption[] = [];
+  for (let i = 0; i < words.length; i += CAPTION_WORDS) {
+    const chunk = words.slice(i, i + CAPTION_WORDS);
+    const end = words[i + CAPTION_WORDS]?.start ?? chunk[chunk.length - 1].end;
+    out.push({ start: offset + chunk[0].start, end: offset + end, text: chunk.map((w) => w.text).join(' ') });
+  }
+  return out;
+}
 
 /**
- * Voiceover + music + captions, fitted to the rendered scene timings,
+ * The recorded narration + music + captions, placed on the rendered scenes,
  * normalised to -14 LUFS (the loudness both platforms normalise to), muxed onto the master.
  */
 export class AudioGeneratorAgent implements Agent<Input, { audio: AudioArtifact; final: FinalVideo }> {
   readonly name = 'audio-generator';
-  readonly description = 'Generates narration (TTS), fits it to each scene, adds a ducked music bed and captions, muxes the final master.';
+  readonly description = 'Places the recorded narration on the scenes, adds a ducked music bed and captions, muxes the final master.';
 
-  constructor(private tts: TTS) {}
-
-  async run({ brief, script, video }: Input, ctx: AgentContext) {
+  async run({ script, video, voice }: Input, ctx: AgentContext) {
     const dir = join(ctx.workdir, 'audio');
     const fitted: string[] = [];
     const captions: Caption[] = [];
+    await mkdir(dir, { recursive: true });
     let cursor = 0;
 
     for (const rs of video.scenes) {
-      const scene = script.scenes.find((s) => s.id === rs.sceneId)!;
+      const take = voice.scenes.find((v) => v.sceneId === rs.sceneId);
+      if (!take) throw new NonRetryableError(`${rs.sceneId} has no recorded narration`);
       const slot = rs.durationSec;
-      const raw = await this.tts.synth(scene.narration, join(dir, `${scene.id}.vo`), { language: brief.language });
-      const spoken = (await probe(raw)).durationSec;
-      const room = slot - LEAD_IN - 0.1;
-      const tempo = spoken > room ? Math.min(MAX_SPEEDUP, spoken / room) : 1;
-      if (spoken / tempo > room + 0.05) ctx.log(`${scene.id}: narration overruns scene by ${(spoken / tempo - room).toFixed(2)}s — trimmed`, {});
-
-      const out = join(dir, `${scene.id}.fit.wav`);
-      // speed up if needed, delay by lead-in, then pad/trim to exactly the scene length
-      await ffmpeg(['-i', raw, '-af', `atempo=${tempo.toFixed(3)},adelay=${Math.round(LEAD_IN * 1000)}:all=1,apad=whole_dur=${slot.toFixed(3)}`, '-t', slot.toFixed(3), '-ar', '44100', '-ac', '2', out]);
+      const out = join(dir, `${rs.sceneId}.fit.wav`);
+      // delay by the lead-in, then pad to exactly the scene length (the scene was made to fit the speech)
+      await ffmpeg(['-i', take.path, '-af', `adelay=${Math.round(take.leadInSec * 1000)}:all=1,apad=whole_dur=${slot.toFixed(3)}`, '-t', slot.toFixed(3), '-ar', '44100', '-ac', '2', out]);
       fitted.push(out);
-
-      // captions: ~5-word chunks spread over the actual speech window
-      const words = scene.narration.split(/\s+/).filter(Boolean);
-      const speechDur = Math.min(room, spoken / tempo);
-      const chunks: string[] = [];
-      for (let i = 0; i < words.length; i += 5) chunks.push(words.slice(i, i + 5).join(' '));
-      let t = cursor + LEAD_IN;
-      for (const c of chunks) {
-        const d = (c.split(' ').length / words.length) * speechDur;
-        captions.push({ start: t, end: t + d, text: c });
-        t += d;
-      }
+      captions.push(...captionsFor(take.words, cursor));
       cursor += slot;
     }
 

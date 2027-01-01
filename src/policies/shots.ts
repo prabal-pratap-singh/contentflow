@@ -1,4 +1,5 @@
-import type { CameraMove, Scene, Shot } from '../core/types.js';
+import type { CameraMove, Scene, SceneAction, Shot, SpokenWord } from '../core/types.js';
+import { startOf } from './effects.js';
 
 export const VIEWS: Shot['view'][] = ['wide', 'medium', 'close-up'];
 export const CAMERA_MOVES: CameraMove[] = ['static', 'push-in', 'orbit', 'pan-left', 'pan-right'];
@@ -7,11 +8,18 @@ export const CAMERA_MOVES: CameraMove[] = ['static', 'push-in', 'orbit', 'pan-le
 const MIN_SHOT_SECONDS = 1.6;
 const SPEAKING = /talk|speak|explain/;
 
-/** A character's actions as a list; older scripts have a single verb. */
-export function actionsOf(scene: Scene, character: string): string[] {
-  const list = [scene.actions?.[character] ?? []].flat().filter((a) => typeof a === 'string' && a.trim());
-  return list.length ? list : ['idle'];
+/** A character's actions as a list, each with the word it starts on, if any; older scripts have a single verb. */
+function written(scene: Scene, character: string): { do: string; at?: string }[] {
+  const list = [scene.actions?.[character] ?? []].flat() as SceneAction[];
+  const all = list.map((a) => (typeof a === 'string' ? { do: a } : a)).filter((a) => typeof a?.do === 'string' && a.do.trim());
+  return all.length ? all : [{ do: 'idle' }];
 }
+
+export const actionsOf = (scene: Scene, character: string): string[] => written(scene, character).map((a) => a.do);
+
+/** When each action starts, in seconds; null for those that aren't tied to a word. */
+export const startsOf = (scene: Scene, character: string, words: SpokenWord[]): (number | null)[] =>
+  written(scene, character).map((a) => startOf(a.at, words) ?? null);
 
 /**
  * The shots to film a scene with. Takes the script's own, without what can't be filmed (unknown views or
@@ -25,13 +33,13 @@ export function shotsOf(scene: Scene): Shot[] {
   if (!cast.length) return [{ view: 'wide', move: first }];
   const speaker = cast.find((c) => actionsOf(scene, c).some((a) => SPEAKING.test(a))) ?? cast[0];
 
-  const written = (Array.isArray(scene.shots) ? scene.shots : [])
+  const own = (Array.isArray(scene.shots) ? scene.shots : [])
     .filter((s) => VIEWS.includes(s?.view))
     .map((s): Shot => {
       const move = CAMERA_MOVES.includes(s.move!) ? s.move! : 'static';
       return s.view === 'wide' ? { view: 'wide', move } : { view: s.view, on: s.on && cast.includes(s.on) ? s.on : speaker, move };
     });
-  if (written.length) return written.slice(0, room);
+  if (own.length) return own.slice(0, room);
 
   const listener = cast.find((c) => c !== speaker) ?? speaker;
   const plan: Shot[] = [

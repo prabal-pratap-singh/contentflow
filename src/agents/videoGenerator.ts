@@ -1,10 +1,11 @@
 import { join } from 'node:path';
 import { NonRetryableError, type Agent, type AgentContext } from '../core/agent.js';
-import type { CastingPlan, ContentBrief, RenderedScene, Scene, Script, VideoArtifact } from '../core/types.js';
+import type { CastingPlan, ContentBrief, RenderedScene, Scene, Script, SpokenWord, VideoArtifact, VoiceArtifact } from '../core/types.js';
 import { concatVideos, probe, type ProbeInfo } from '../services/ffmpeg.js';
 import type { SceneActor, SceneRenderer, SceneSpec } from '../services/renderers/renderer.js';
 import { SCENE_SETTINGS } from '../policies/sceneSettings.js';
-import { actionsOf, shotsOf } from '../policies/shots.js';
+import { EFFECTS, timedEffects } from '../policies/effects.js';
+import { actionsOf, shotsOf, startsOf } from '../policies/shots.js';
 import { VIDEO_STYLES } from '../policies/videoStyles.js';
 
 interface Input {
@@ -13,6 +14,8 @@ interface Input {
   previous?: VideoArtifact;
   /** Chosen by the Model Director in the CASTING step; kept on re-renders so characters stay consistent. */
   casting: CastingPlan;
+  /** The recorded narration: actions and effects start on its words. */
+  voice: VoiceArtifact;
   /** From QA: only re-render these scenes, keep the rest. */
   rerenderScenes?: string[];
 }
@@ -45,7 +48,8 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
   constructor(private renderers: SceneRenderer[]) {}
 
   async run(input: Input, ctx: AgentContext): Promise<Output> {
-    const { script, casting } = input;
+    const { script, casting, voice } = input;
+    const wordsOf = (sceneId: string) => voice.scenes.find((v) => v.sceneId === sceneId)?.words ?? [];
 
     const cacheDir = join(ctx.config.dataDir, 'model-cache');
     const modelPaths = new Map<string, string>();
@@ -64,7 +68,7 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
 
     const scenes = await mapLimit(script.scenes, 2, async (scene): Promise<RenderedScene> => {
       const kept = prev.get(scene.id);
-      const spec = { ...this.sceneSpec(scene, script, casting, modelPaths, fps, masterSize), width: masterWidth };
+      const spec = { ...this.sceneSpec(scene, script, casting, wordsOf(scene.id), modelPaths, fps, masterSize), width: masterWidth };
       if (kept && !redo.has(scene.id) && input.rerenderScenes) {
         // clips of another size (the settings changed since) can't be joined with the new ones
         const old = await probe(kept.path).catch(() => undefined);
@@ -120,7 +124,7 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
     return ok;
   }
 
-  private sceneSpec(scene: Scene, script: Script, casting: CastingPlan, models: Map<string, string>, fps: number, size: number): SceneSpec {
+  private sceneSpec(scene: Scene, script: Script, casting: CastingPlan, words: SpokenWord[], models: Map<string, string>, fps: number, size: number): SceneSpec {
     const n = scene.characters.length;
     // Keep actors inside the centre 9:16 band (|x| ≤ 0.5) so platform crops never cut them.
     const actors: SceneActor[] = scene.characters.map((name, i) => ({
@@ -128,6 +132,7 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
       modelPath: models.get(name)!,
       size: casting.cast.find((c) => c.character === name)?.size,
       actions: actionsOf(scene, name),
+      starts: startsOf(scene, name, words),
       position: { x: n === 1 ? 0 : -0.35 + (0.7 * i) / (n - 1), z: 0.5 },
     }));
     const who = scene.characters
@@ -135,14 +140,16 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
       .join(', ');
     const shots = shotsOf(scene);
     const filmed = shots.map((s) => `${s.view}${s.on ? ` of ${s.on}` : ''} (${s.move ?? 'static'})`).join(', then ');
+    const effects = timedEffects(scene, words);
+    const happens = effects.map((e) => [EFFECTS[e.effect], e.show, e.label].filter(Boolean).join(', ')).join('; ');
     const setting = scene.setting ?? 'meadow';
     const timeOfDay = scene.timeOfDay ?? 'day';
     const where = `${SCENE_SETTINGS[setting] ?? setting} (${timeOfDay}); ${casting.environment.description}`;
     return {
       sceneId: scene.id, style: casting.style, durationSec: scene.durationSec, fps, size, actors,
       environment: casting.environment.description, setting, timeOfDay,
-      camera: scene.camera ?? 'static', shots, onScreenText: scene.onScreenText,
-      prompt: `3D animation: ${VIDEO_STYLES[casting.style].look}. ${scene.visual}. Characters: ${who}. Setting: ${where}. Camera: ${filmed}. Keep subjects centred. No text, no logos.`,
+      camera: scene.camera ?? 'static', shots, effects, onScreenText: scene.onScreenText,
+      prompt: `3D animation: ${VIDEO_STYLES[casting.style].look}. ${scene.visual}. Characters: ${who}. Setting: ${where}. ${happens ? `Effects: ${happens}. ` : ''}Camera: ${filmed}. Keep subjects centred. No text, no logos.`,
     };
   }
 }

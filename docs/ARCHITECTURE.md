@@ -15,8 +15,9 @@ flowchart TD
     CV -- rejected + feedback --> SW
     CV -- approved --> MD[Model Director<br/>people + animals in the video's style]
     MD <--> LIB[(3D Model Library<br/>S3: GLB + index.json)]
-    MD -- cast --> VG[Video Generator]
-    VG --> AG[Audio Generator<br/>TTS · music duck · captions · -14 LUFS]
+    MD -- cast --> VR[Voice Recorder<br/>TTS · word times · scene lengths]
+    VR --> VG[Video Generator]
+    VG --> AG[Audio Generator<br/>music duck · captions · -14 LUFS]
     AG --> QA[Video QA]
     QA -- bad scenes --> VG
     QA -- audio issue --> AG
@@ -37,8 +38,9 @@ flowchart TD
 |---|---|---|
 | `SCRIPTING` | script-writer | → `VALIDATING` |
 | `VALIDATING` | content-validator | approved → `CASTING`; rejected → `SCRIPTING` with feedback (max `MAX_SCRIPT_REWRITES`) |
-| `CASTING` | model-director | → `RENDERING`. The cast is checkpointed, so render retries and `retry <jobId>` reuse it |
-| `RENDERING` | video-generator | → `AUDIO` (a job with no saved cast goes back to `CASTING` first) |
+| `CASTING` | model-director | → `VOICING`. The cast is checkpointed, so render retries and `retry <jobId>` reuse it |
+| `VOICING` | voice-recorder | → `RENDERING`. Sets each scene's length from its speech |
+| `RENDERING` | video-generator | → `AUDIO` (a job with no saved cast or narration goes back to `CASTING` or `VOICING` first) |
 | `AUDIO` | audio-generator | → `QA` |
 | `QA` | video-qa | pass → `PACKAGING`; bad scenes → `RENDERING` (only those scenes); audio → `AUDIO` (max `MAX_RERENDERS`) |
 | `PACKAGING` | instagram-packager ∥ youtube-packager | → `FINAL_REVIEW` |
@@ -56,8 +58,9 @@ from the stage it failed in — earlier artifacts are kept.
 | **script-writer** | brief (+ previous draft, feedback) → `Script` | Scenes 3–8s, pace 1.6–3.4 words/s enforced, original characters only |
 | **content-validator** | script → `ValidationReport` | Deterministic rules (banned phrases, IP names, length) + LLM policy review. Always adds AI-content disclosure |
 | **model-director** | script → `CastingPlan` | Casts people and animals in the video's style (cartoon / roblox / minecraft, from the brief); searches the library folders of that style by kind+tags; generates missing models (Blender procedural / text-to-3D) and uploads them; tracks usage |
-| **video-generator** | script + saved cast → silent square master | Renderer chain: Blender → AI video API → (mock in dry-run). Re-renders only the scenes QA flags, keeps the cast |
-| **audio-generator** | script + master → mixed master + SRT | TTS per scene fitted to scene length (≤1.2× speed-up), music ducked under voice, loudness-normalised |
+| **voice-recorder** | script → recorded narration + script with new scene lengths | TTS per scene with the time of every word (estimated when the provider gives none); takes are cached by text, so retries don't pay twice |
+| **video-generator** | script + saved cast + word times → silent square master | Renderer chain: Blender → AI video API → (mock in dry-run). Re-renders only the scenes QA flags, keeps the cast |
+| **audio-generator** | script + master + narration → mixed master + SRT | Narration placed on its scenes, captions timed to the words, music ducked under voice, loudness-normalised |
 | **video-qa** | final master → `QAReport` | Resolution, duration, scene count, black frames (mapped to scenes), dead air, loudness, caption coverage |
 | **instagram-packager / youtube-packager** | final master → parts | Split at scene boundaries near target part length, centre-crop square→9:16, burn captions in safe zone, "Part i/n" badge, platform-native title/caption/hashtags |
 

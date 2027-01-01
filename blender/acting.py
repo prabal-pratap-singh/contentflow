@@ -14,16 +14,41 @@ BLEND = 0.35  # seconds it takes to go from one action over into the next
 WEIGHT = {"talk": 1.5, "sit-talk": 1.5, "fix": 1.5, "phone": 1.3, "stagger": 0.8}
 
 
-def schedule(actions, frames, fps):
-    """[(action, first frame, last frame, speed), …]. What doesn't fit in the scene is left out."""
+def schedule(actions, frames, fps, starts=None):
+    """[(action, first frame, last frame, speed), …]. What doesn't fit in the scene is left out.
+
+    `starts` has the second at which an action has to begin, or None. Those without one share the time there
+    is before, between and after the others."""
     seconds = frames / fps
-    actions = [a for i, a in enumerate(actions) if i == 0 or a != actions[i - 1]] or ["idle"]
-    actions = actions[:max(1, int(seconds / SHORTEST))]
+    starts = [*(starts or []), *[None] * len(actions)]
+    wanted = [(a, at) for i, (a, at) in enumerate(zip(actions, starts)) if i == 0 or a != actions[i - 1] or at is not None]
+    wanted = wanted or [("idle", None)]
+    if wanted[0][1] is not None and wanted[0][1] >= SHORTEST:
+        wanted.insert(0, ("idle", None))  # until it's time
+    wanted = wanted[:max(1, int(seconds / SHORTEST))]
+    groups = [(0.0, [wanted[0][0]])]
+    for i, (action, at) in enumerate(wanted[1:], 1):
+        if at is None:
+            groups[-1][1].append(action)
+            continue
+        earliest = groups[-1][0] + SHORTEST * len(groups[-1][1])
+        latest = seconds - SHORTEST * (len(wanted) - i)
+        groups.append((min(max(at, earliest), latest), [action]))
+    parts = []
+    for (at, names), end in zip(groups, [*(g[0] for g in groups[1:]), seconds]):
+        offset = round(at * fps)
+        parts += [(a, first + offset, last + offset, speed) for a, first, last, speed in share(names, round(end * fps) - offset, fps)]
+    return parts
+
+
+def share(actions, frames, fps):
+    """Divides a stretch of the scene over the actions in it."""
+    seconds = frames / fps
     if len(actions) == 1:
         return [(actions[0], 1, frames, 1.0)]
-    share = seconds / len(actions)
+    even = seconds / len(actions)
     names = [motions.named(a) for a in actions]
-    own = [min(max(motions.length(n), SHORTEST), share * 1.4) if n in motions.ONCE else None for n in names]
+    own = [min(max(motions.length(n), SHORTEST), even * 1.4) if n in motions.ONCE else None for n in names]
     left = seconds - sum(o for o in own if o)
     weights = [WEIGHT.get(n, 1.0) for n in names]
     loose = sum(w for w, o in zip(weights, own) if o is None)

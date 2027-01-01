@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { RealSize, Shot, VideoStyle } from '../../core/types.js';
+import type { TimedEffect } from '../../policies/effects.js';
 import type { SceneSetting, TimeOfDay } from '../../policies/sceneSettings.js';
 import { INTERMEDIATE_X264, ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
 
@@ -10,6 +11,8 @@ export interface SceneActor {
   /** Real size: actors are shown in proportion to each other. Missing → an adult's height. */
   size?: RealSize;
   actions: string[]; // one after the other: idle | walk | wave | talk | jump | ...
+  /** When each action starts, in seconds; null → they share the time there is. */
+  starts?: (number | null)[];
   /** Normalised stage position, x in [-1,1] (left→right), z depth in [0,1]. */
   position: { x: number; z: number };
 }
@@ -33,6 +36,8 @@ export interface SceneSpec {
   camera: string;
   /** The shots of the scene, in order; they share its time (blender/shots.py). */
   shots?: Shot[];
+  /** Rain, a rainbow, floating objects… (blender/effects.py). */
+  effects?: TimedEffect[];
   onScreenText?: string;
   /** Full natural-language shot description — used by AI video renderers. */
   prompt: string;

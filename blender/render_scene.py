@@ -86,6 +86,7 @@ if hasattr(eevee, "volumetric_tile_size"):
 # sets.py lives next to this script; Blender doesn't add the script's folder to the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import acting  # noqa: E402
+import effects  # noqa: E402
 import motions  # noqa: E402
 import sets  # noqa: E402
 import shots  # noqa: E402
@@ -326,9 +327,9 @@ TURN = 0.45  # seconds to turn to the camera
 class Act:
     """Everything one actor does in the scene."""
 
-    def __init__(self, holder, objects, actions, wanted):
+    def __init__(self, holder, objects, actions, wanted, starts):
         self.holder, self.objects = holder, objects
-        self.parts = acting.schedule(wanted, frames, fps)
+        self.parts = acting.schedule(wanted, frames, fps, starts)
         names = [motions.named(a) for a, *_ in self.parts]
         armatures = [o for o in objects if o.type == "ARMATURE"]
         on_foot = holder not in swimmers and not UNDERWATER
@@ -478,7 +479,7 @@ for actor in spec["actors"]:
     holder, objects, actions, measures = import_actor(actor)
     measured.append((holder, actor.get("size") or {}, measures))
     cast.append((holder, objects))
-    acts[actor["name"]] = Act(holder, objects, actions, actor.get("actions") or [actor["action"]])
+    acts[actor["name"]] = Act(holder, objects, actions, actor.get("actions") or [actor["action"]], actor.get("starts"))
 resize(measured)
 for holder, motion in divers.items():
     if motion == "swim":  # seen from the side, like the fish
@@ -564,7 +565,8 @@ def subject(act, first, last):
                 travel=max(high - low, 1.2 * (max(p.x for p in spots) - min(p.x for p in spots))), upright=upright)
 
 
-beats = sorted({first for act in acts.values() for _, first, _, _ in act.parts[1:]})
+happenings = effects.timed(spec.get("effects"), frames, fps)
+beats = sorted({first for act in acts.values() for _, first, _, _ in act.parts[1:]} | {e["first"] for e in happenings if e["first"] > 1})
 everybody = list(acts.values())
 
 
@@ -592,13 +594,29 @@ def in_the_way(act, first, last):
     return blocked
 
 
-for number, (shot, first, last) in enumerate(shots.plan(spec.get("shots") if acts else None, spec.get("camera", "static"), frames, fps, beats)):
+def wide_frame(first, last, move):
+    """The camera for a shot of everybody."""
+    # somebody who comes in from the side is allowed to start outside the picture
+    seen = [p for act in everybody for p in bounds(act.objects, min(max(first, act.arrived()), last), last)]
+    return shots.wide(seen, move, room=1.12 if effects.needs_room(happenings) else 1.0)
+
+
+planned = shots.plan(spec.get("shots") if acts else None, spec.get("camera", "static"), frames, fps, beats)
+planned = effects.in_view(planned, happenings, shots.NEAR, fps)
+wides = {n: wide_frame(a, b, s.get("move") or "static") for n, (s, a, b) in enumerate(planned) if s.get("view", "wide") not in shots.NEAR}
+if happenings:
+    def top_of(act, first, last):
+        """The highest point of an actor in a part of the scene."""
+        return max((p.z for p in bounds(act.objects, first, last)), default=0.0)
+
+    nearest = min((w["distance"] for w in wides.values()), default=shots.MIN_DISTANCE)
+    effects.build(happenings, acts, top_of, nearest, spec, frames, fps, scene)
+
+for number, (shot, first, last) in enumerate(planned):
     view, move = shot.get("view", "wide"), shot.get("move") or "static"
     star = acts.get(shot.get("on")) or next(iter(everybody), None)
     if view not in shots.NEAR:
-        # somebody who comes in from the side is allowed to start outside the picture
-        seen = [p for act in everybody for p in bounds(act.objects, min(max(first, act.arrived()), last), last)]
-        shots.film(scene, number, first, last, "wide", move, shots.wide(seen, move), lambda f: Vector(), middle)
+        shots.film(scene, number, first, last, "wide", move, wides[number], lambda f: Vector(), middle)
     else:
         what = subject(star, first, last)
         face = what["at"] - Vector((0, 0.35 * what["head_size"], 0))

@@ -41,6 +41,7 @@ function summary(job: Job) {
     a.script && `script   v${a.script.version} "${a.script.title}" (${a.script.scenes.length} scenes)`,
     a.validation && `review   ${a.validation.approved ? 'approved' : 'rejected'}; ${a.validation.issues.length} issue(s)`,
     a.casting && `casting  ${a.casting.style}: ${a.casting.cast.map((c) => `${c.character}${c.reused ? ' (reused)' : ' (new)'}`).join(', ')}`,
+    a.voice && `voice    ${a.voice.scenes.length} scene(s) recorded`,
     a.final && `master   ${a.final.path} (${a.final.durationSec.toFixed(1)}s)`,
     a.qa && `qa       ${a.qa.passed ? 'passed' : 'failed'} — ${a.qa.checks.map((c) => `${c.passed ? '✓' : '✗'} ${c.name}`).join('  ')}`,
     ...Object.values(a.packages ?? {}).flatMap((p) => p!.parts.map((x) => `${p!.platform.padEnd(10)}part ${x.index}/${x.total} ${x.width}x${x.height} ${x.durationSec.toFixed(1)}s  ${x.path}`)),
