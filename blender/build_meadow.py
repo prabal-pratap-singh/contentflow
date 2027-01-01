@@ -193,36 +193,41 @@ def write(file, props):
     print("wrote", out, len(props), sorted(m.name for m in bpy.data.materials if m.users))
 
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-props = set()
-for file, name in STYLIZED_FILES.items():
-    mesh = add(os.path.join(STYLIZED, "FBX", file + ".fbx"), name)
-    if not mesh.materials or not mesh.materials[0]:
-        mesh.materials.clear()
-        mesh.materials.append(bpy.data.materials.new("Grass"))
-    if name.startswith("Grass"):
-        height_attribute(mesh)
-    props.add(mesh)
-link_textures()
-for file, name in MEGAKIT_FILES.items():
-    props.add(add(os.path.join(MEGAKIT, file + ".gltf"), name))
-for file in ("Single", "Extension1", "Extension2"):
-    props.add(add(os.path.join(FENCE, f"Prop_WoodenFence_{file}.gltf"), "Fence_" + file))
-props |= split_butterfly(add(os.path.join(ANIMALS, "Butterfly.glb"), "Butterfly"))
+def main():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    props = set()
+    for file, name in STYLIZED_FILES.items():
+        mesh = add(os.path.join(STYLIZED, "FBX", file + ".fbx"), name)
+        if not mesh.materials or not mesh.materials[0]:
+            mesh.materials.clear()
+            mesh.materials.append(bpy.data.materials.new("Grass"))
+        if name.startswith("Grass"):
+            height_attribute(mesh)
+        props.add(mesh)
+    link_textures()
+    for file, name in MEGAKIT_FILES.items():
+        props.add(add(os.path.join(MEGAKIT, file + ".gltf"), name))
+    for file in ("Single", "Extension1", "Extension2"):
+        props.add(add(os.path.join(FENCE, f"Prop_WoodenFence_{file}.gltf"), "Fence_" + file))
+    props |= split_butterfly(add(os.path.join(ANIMALS, "Butterfly.glb"), "Butterfly"))
 
-add_flat(FLAT_FILES, props)
-write("meadow.blend", props)
+    add_flat(FLAT_FILES, props)
+    write("meadow.blend", props)
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-props = {add(os.path.join(STYLIZED, "FBX", file + ".fbx"), name) for file, name in OPEN_STYLIZED.items()}
-link_textures()
-for name, file in OPEN_THINGS.items():
-    before = set(bpy.data.materials)
-    props.add(add(os.path.join(PACKS, file), name))
-    for m in set(bpy.data.materials) - before:
-        m.name = f"{name}_{base_name(m.name)}"
-        if file.endswith(".fbx"):
-            m.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 1
-props |= split_bird(add(os.path.join(ANIMALS, "Bird.glb"), "Bird"))
-add_flat(OPEN_FLAT, props)
-write("open_places.blend", props)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    props = {add(os.path.join(STYLIZED, "FBX", file + ".fbx"), name) for file, name in OPEN_STYLIZED.items()}
+    link_textures()
+    for name, file in OPEN_THINGS.items():
+        before = set(bpy.data.materials)
+        props.add(add(os.path.join(PACKS, file), name))
+        for m in set(bpy.data.materials) - before:
+            m.name = f"{name}_{base_name(m.name)}"
+            if file.endswith(".fbx"):
+                m.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 1
+    props |= split_bird(add(os.path.join(ANIMALS, "Bird.glb"), "Bird"))
+    add_flat(OPEN_FLAT, props)
+    write("open_places.blend", props)
+
+
+if __name__ == "__main__":  # build_worlds.py borrows the functions
+    main()

@@ -20,7 +20,8 @@ Rules:
 - One idea per scene; scenes 3–8 s; narration ≈ 2.5 words per second of scene duration.
 - Characters must be ORIGINAL. Never use real game characters, mascots, brands or real people.
 - Every visual must be achievable with a few 3D characters, a simple environment and basic actions
-  (idle, walk, run, wave, talk, jump, point, dance, sit, look-around).
+  (idle, walk, run, wave, talk, jump, point, dance, sit, look-around; people can also nod, shake-head,
+  fold-arms, crouch, sneak, push, pick-up, throw, eat, phone, plant, harvest, fix, get-up).
 - Facts must be accurate; soften anything uncertain ("scientists think…").
 - Every scene happens in ONE setting from the list below; pick the one that matches where it takes place
   (e.g. anything in water → underwater or riverbank). Change setting between scenes only when the story moves.
@@ -47,7 +48,7 @@ function schema(withMusic: boolean) {
 const SETTINGS_LIST = [
   `\nSettings (scene.setting must be one of these names):`,
   ...Object.entries(SCENE_SETTINGS).map(([name, about]) => `- ${name}: ${about}`),
-  `timeOfDay changes the light outdoors (day, sunset, night); underwater, cave and space have their own light.`,
+  `timeOfDay changes the light outdoors (day, sunset, night); underwater, cave, space and spaceship have their own light.`,
 ].join('\n');
 
 /** Tells the model which music folders exist, e.g. "- children: bright, calm, happy". */

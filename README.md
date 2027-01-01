@@ -43,8 +43,8 @@ Requires Node 20+ and ffmpeg/ffprobe (with libass) on PATH.
    animal/human models). Both adapters use a generic submit → poll contract, so adjust the
    field names in `renderer.ts` / `modelGenerators.ts` to match your provider.
 3. Add licensed music to `assets/music/`, and downloaded 3D models to `assets/models/<group>/<kind>.glb`
-   (e.g. `assets/models/animal/fox.glb`; the groups are `animal`, `human`, `roblox` and
-   `minecraft`). Models are picked up on the next run. Add the real size of a new model in metres to
+   (e.g. `assets/models/animal/fox.glb`; the groups are `animal`, `human`, `blocky`,
+   which both blocky styles share, `roblox` and `minecraft`). Models are picked up on the next run. Add the real size of a new model in metres to
    `assets/models/sizes.json`, e.g. `"animal/fox": { "height": 0.6 }` (`length` for fish, snakes and
    insects): characters are shown in proportion to each other. Without it the LLM estimates one.
 4. Run a job. It stops at `AWAITING_APPROVAL`, so review the parts in `data/work/<jobId>/`, then
@@ -60,8 +60,8 @@ import-model <file.glb> --group animal --kind fox [--tags "red,forest"]
 
 `--style` is the look of the whole video: its people, animals and surroundings. Without it you
 get `cartoon`, which uses the ready-made models in `assets/models/animal` and `human`. `roblox`
-and `minecraft` build blocky worlds, and only cast models from their own folder or newly generated
-blocky ones, so the look never mixes. Any style can have people and animals together.
+and `minecraft` build blocky worlds, and only cast models from `blocky`, their own folder or newly
+generated blocky ones, so the look never mixes. Any style can have people and animals together.
 
 ## Layout
 

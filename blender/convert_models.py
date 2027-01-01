@@ -3,7 +3,8 @@ Convert the downloaded packs in assets/raw-models into assets/models/<style>/<ki
 
     blender -b --factory-startup -P blender/convert_models.py -- [pack ...]
 
-Packs: animals, men, women, dinosaurs, farm, fish, sea, crawlers (default: all). The raw files are only read.
+Packs: animals, men, women, dinosaurs, farm, fish, sea, crawlers, cube-people, cube-animals, cube-creatures,
+astronauts, aliens, robots (default: all). The cube packs go to "blocky", which roblox and minecraft share. The raw files are only read.
 Drops weapons and violent clips, so no video shows them by accident.
 """
 import os
@@ -11,6 +12,7 @@ import re
 import sys
 
 import bpy
+import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "assets", "raw-models")
@@ -58,10 +60,62 @@ PACKS = {
     }),
     # the rest of this pack has no skeleton, so it can't be animated
     "crawlers": ("Animals.undefined-glb", ".glb", "animal", {"Snake": "snake", "Spider": "spider"}),
+    "cube-people": ("Cube World - Aug 2023/Characters/glTF", ".gltf", "blocky", {
+        "Character_Female_1": "girl", "Character_Female_2": "woman", "Character_Male_1": "boy", "Character_Male_2": "man",
+    }),
+    "cube-animals": ("Cube World - Aug 2023/Animals/glTF", ".gltf", "blocky", {
+        "Cat": "cat", "Chick": "chick", "Chicken": "chicken", "Dog": "dog", "Horse": "horse", "Pig": "pig",
+        "Raccoon": "raccoon", "Sheep": "sheep", "Wolf": "wolf",
+    }),
+    "cube-creatures": ("Cube World - Aug 2023/Enemies/glTF", ".gltf", "blocky", {
+        "Demon": "monster", "Giant": "ogre", "Goblin": "goblin", "Hedgehog": "hedgehog", "Skeleton": "skeleton",
+        "Wizard": "wizard", "Yeti": "yeti", "Zombie": "zombie",
+    }),
+    # the same pack's Mech_* models are left out: their guns are part of the body
+    "astronauts": ("Ultimate Space Kit - March 2023/Characters/GLTF", ".gltf", "animal", {
+        "Astronaut_BarbaraTheBee": "bee-astronaut", "Astronaut_FernandoTheFlamingo": "flamingo-astronaut",
+        "Astronaut_FinnTheFrog": "frog-astronaut", "Astronaut_RaeTheRedPanda": "red-panda-astronaut",
+    }),
+    "aliens": ("Ultimate Space Kit - March 2023/Characters/GLTF", ".gltf", "human", {
+        "Enemy_Large": "alien", "Enemy_Small": "little-alien", "Enemy_Flying": "two-headed-alien",
+    }),
+    "robots": ("Animated Mech Pack - March 2021/Textured/glTF", ".gltf", "human", {
+        "George": "giant-robot", "Leela": "walker-robot", "Mike": "blue-robot", "Stan": "robot",
+    }),
 }
 
-UNWANTED_CLIPS = re.compile(r"death|attack|gun|shoot|sword|punch|kick|hit|roll|jump_toidle|out_of_water", re.I)
+# Parts of a model that get another colour: {source file: (from, to)}, both colours of its palette image.
+# A teal shirt on this one would look like a well-known game's hero.
+RECOLOUR = {"Character_Male_2": ("#2fa8a0", "#e0912f")}
+
+UNWANTED_CLIPS = re.compile(r"death|attack|gun|shoot|sword|punch|kick|headbutt|weapon|hit|roll|jump_toidle|out_of_water", re.I)
 WEAPONS = re.compile(r"pistol|sword(?!fish)|gun|rifle", re.I)
+
+
+def recolour(name, old, new):
+    """These models take every colour from a spot of a shared palette image: moves the faces that use a
+    spot like `old` to the spot closest to `new`."""
+    image = next(i for i in bpy.data.images if i.size[0])
+    w, h = image.size
+    px = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, -1)[:, :, :3]
+    rgb = lambda c: np.array([int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)])
+    away = np.abs(px[4::8, 4::8] - rgb(new)).sum(axis=2)
+    row, column = np.unravel_index(int(away.argmin()), away.shape)
+    spot = ((column * 8 + 4.5) / w, (row * 8 + 4.5) / h)
+    moved = 0
+    for o in bpy.data.objects:
+        if o.type != "MESH" or not o.data.uv_layers:
+            continue
+        uv = o.data.uv_layers.active.data
+        for p in o.data.polygons:
+            u, v = (sum(uv[l].uv[k] for l in p.loop_indices) / p.loop_total for k in (0, 1))
+            if np.abs(px[int(v % 1 * h) % h, int(u % 1 * w) % w] - rgb(old)).sum() < 0.35:
+                moved += 1
+                for l in p.loop_indices:
+                    uv[l].uv = spot
+    if not moved:
+        raise RuntimeError(f"no {old} found in {name}")
+    print(f"recoloured {moved} faces of {name}")
 
 
 def convert(source, target):
@@ -77,6 +131,9 @@ def convert(source, target):
     for o in list(bpy.data.objects):
         if (o.type == "MESH" and WEAPONS.search(o.name)) or o.type in ("CAMERA", "LIGHT"):
             bpy.data.objects.remove(o)
+    name = os.path.splitext(os.path.basename(source))[0]
+    if name in RECOLOUR:
+        recolour(name, *RECOLOUR[name])
     for o in bpy.data.objects:
         if o.animation_data:
             for track in list(o.animation_data.nla_tracks):

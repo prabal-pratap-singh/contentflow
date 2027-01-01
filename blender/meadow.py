@@ -141,12 +141,12 @@ def steps(a, b, size):
     return [a + (b - a) * i / n for i in range(n + 1)]
 
 
-def place(name, x, y, tall, z=None, turn=None, shadow=True):
-    """One model, `tall` high. Copies share their mesh."""
+def place(name, x, y, tall, z=None, turn=None, shadow=True, blocks=18):
+    """One model, `tall` high. Copies share their mesh. In minecraft it's about `blocks` voxels high."""
     mesh = bpy.data.meshes[name]
     k = tall / max(v.co.z for v in mesh.vertices)
     if s._style == "minecraft":
-        mesh = s.voxel_mesh(mesh, max(tall / 18, 0.055) / k)
+        mesh = s.voxel_mesh(mesh, max(tall / blocks, 0.055) / k)
     o = bpy.data.objects.new(name, mesh)
     s._scene.collection.objects.link(o)
     o.location = (x, y, height(x, y) if z is None else z)

@@ -26,5 +26,21 @@
   "animal/whale": ["blue-whale", "humpback-whale"],
   "animal/manta-ray": ["manta", "stingray", "ray"],
   "animal/snake": ["cobra", "python", "viper"],
-  "animal/spider": ["tarantula"]
+  "animal/spider": ["tarantula"],
+  "blocky/dog": ["puppy"],
+  "blocky/cat": ["kitten"],
+  "blocky/man": ["guy", "father", "dad", "male"],
+  "blocky/woman": ["mother", "mom", "female"],
+  "blocky/girl": ["daughter", "schoolgirl"],
+  "blocky/boy": ["son", "schoolboy"],
+  "blocky/monster": ["demon", "devil"],
+  "blocky/ogre": ["troll", "giant"],
+  "blocky/wizard": ["magician", "sorcerer"],
+  "blocky/yeti": ["bigfoot", "abominable-snowman"],
+  "human/alien": ["extraterrestrial", "martian"],
+  "human/little-alien": ["baby-alien"],
+  "human/robot": ["android", "droid"],
+  "animal/red-panda-astronaut": ["space-panda"],
+  "animal/frog-astronaut": ["space-frog"],
+  "blocky/chicken": ["hen"]
 }

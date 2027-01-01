@@ -14,7 +14,8 @@ every name in that file, so a mismatch fails there).
 Trees, palms, cacti, rocks, bushes and mushrooms come from assets/props/nature.blend, buildings
 and cars from city.blend, furniture and park pieces from furniture.blend (see build_props.py).
 The green places are in meadow.py and green_places.py, with models in meadow.blend;
-the sea, desert, snow and sky in open_places.py, with open_places.blend (both: build_meadow.py).
+the sea, desert, snow and sky in open_places.py, with open_places.blend (both: build_meadow.py);
+space, the alien planet, the spaceship, the farm and the cave in worlds.py (build_worlds.py).
 Everything else is primitives, procedural materials and a few geometry-node scatters, so
 every frame stays cheap enough for the render budget.
 
@@ -694,34 +695,6 @@ def lights(time_of_day="day", sun_color=None, sun_strength=None, fill=None):
     return sun
 
 
-def block_ground(top, side, extent=(-12, 12, -6, 22), raised=0.18, hills=True):
-    """The ground of the blocky styles: 1 m tiles (minecraft) or a studded plastic plate (roblox),
-    with a few raised blocks away from the stage and stepped hills on the horizon. `extent` is
-    where it's detailed: x from, x to, y from, y to."""
-    top_m = material("ground_top", top, rough=0.9)
-    side_m = material("ground_side", side, rough=0.9)
-    x0, x1, y0, y1 = extent
-    steps, sides, studs = [], [], []
-    for x in range(x0, x1 + 1):
-        for y in range(y0, y1 + 1):
-            up = away_from_stage(x, y) and _rng.random() < raised
-            if up:
-                (steps if _rng.random() > 0.3 else sides).append(((x, y, 0.5 if _style == "minecraft" else 0.25), (1, 1, 1 if _style == "minecraft" else 0.5)))
-            if _style == "roblox":
-                studs.append((x, y, 0.5 if up else 0.0))
-    for name, parts, mat in (("raised", steps, top_m), ("raised_side", sides, side_m)):
-        if parts:
-            boxes(name, parts, mat)
-    deep = y1 - y0 + 1
-    cube("ground", ((x0 + x1) / 2, (y0 + y1) / 2, -0.5), (x1 - x0 + 1, deep, 1), top_m)
-    # big plane under the tiles so the horizon isn't empty
-    plane("far_ground", (0, 0 if y1 > 20 else y0 - 95, -0.02), (200, 200), top_m)
-    if studs:
-        place_studs(studs, top_m)
-    if hills and y1 > 20:
-        block_hills(top)
-
-
 def place_studs(tiles, mat, radius=0.13, height=0.05):
     """Roblox studs, four on each 1 m tile, all in one mesh."""
     sides = 12
@@ -739,16 +712,6 @@ def place_studs(tiles, mat, radius=0.13, height=0.05):
     o = bpy.data.objects.new("studs", mesh)
     _scene.collection.objects.link(o)
     return o
-
-
-def block_hills(color, y=42, height=5, color_b=None):
-    """Stepped hills along the horizon."""
-    near = []
-    for x in range(-48, 49, 4):
-        h = round(height * (0.45 + 0.4 * math.sin(x * 0.13 + _rng.random()) + 0.35 * _rng.random()))
-        for i in range(max(1, h)):
-            near.append(((x, y + i * 2.5, i + 0.5), (4, 14, 1)))
-    boxes("hills", near, material("hills", color_b or color, rough=0.9))
 
 
 def block_tree(x, y, kind, s, snow):
@@ -999,62 +962,9 @@ def snow(tod):
     open_places.snow(tod)
 
 
-def block_cave(color_a, color_b):
-    """Uneven walls and a ceiling of big blocks around the stage."""
-    parts = ([], [])
-    for z in range(0, 12, 2):
-        for x in range(-16, 17, 2):
-            parts[_rng.random() < 0.4].append(((x, 22 + _rng.uniform(-1.5, 1.5) - z * 0.3, z + 1), (2, 4, 2)))
-        for y in range(-8, 24, 2):
-            for side in (-1, 1):
-                parts[_rng.random() < 0.4].append(((side * (15 + _rng.uniform(-1, 1) - z * 0.35), y, z + 1), (4, 2, 2)))
-    for x in range(-16, 17, 2):
-        for y in range(-8, 24, 2):
-            parts[_rng.random() < 0.4].append(((x, y, 10 + _rng.uniform(-0.8, 0.8)), (2, 2, 2)))
-    for group, color in zip(parts, (color_a, color_b)):
-        boxes("cave_wall", group, material("cave_wall", color, rough=0.9))
-
-
 def cave(tod):
-    world_flat("#05070c", 0.2)
-    if _blocky:
-        block_ground("#5a5162", "#4a4250", raised=0.14, hills=False)
-        block_cave("#6b6075", "#82768d")
-        for x in (-7, 7):  # the walls are far from the crystals' light
-            glow(x, 12, 6, 900, "#7fc4e0", radius=1.0)
-    else:
-        shell = ico("cave_shell", (0, 6, 0), (22, 26, 11), varied("cave_rock", "#3a3340", "#5a4f63", scale=0.8), subdivisions=3)
-        displace(shell, 1.8, 1.5)
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.mesh.flip_normals()
-        bpy.ops.object.mode_set(mode="OBJECT")
-        plane("cave_floor", (0, 0, 0), (60, 60), varied("cave_floor", "#4a4250", "#635a6b", scale=0.5))
-    stone_m = random_tint("stalagmite", "#5a4f63", "#7a6e85")
-    for x, y in scatter_xy(14, (-14, 14), (2, 22)):
-        h = _rng.uniform(1.0, 3.2)
-        cone("stalagmite", (x, y, h / 2), (0.4, 0.4, h), stone_m)
-    for x, y in scatter_xy(14, (-14, 14), (-2, 22), keep_clear=False):
-        h = _rng.uniform(1.0, 2.5)
-        s = cone("stalactite", (x, y, 9 - h / 2), (0.35, 0.35, h), stone_m)
-        s.rotation_euler = (math.pi, 0, 0)
-    crystal_m = emissive("crystal", "#5ef0ff", 4.0)
-    for x, y in scatter_xy(7, (-9, 9), (1, 10)):
-        for k in range(3):
-            c = cone("crystal", (x + _rng.uniform(-0.3, 0.3), y, 0.35), (0.12, 0.12, 0.8), crystal_m, verts=6)
-            c.rotation_euler = (_rng.uniform(-0.5, 0.5), _rng.uniform(-0.5, 0.5), 0)
-        bpy.ops.object.light_add(type="POINT", location=(x, y, 1.0))
-        p = bpy.context.object
-        p.data.energy = 220
-        p.data.color = srgb("#5ef0ff")[:3]
-    bpy.ops.object.light_add(type="AREA", location=(0, -6, 4))
-    key = bpy.context.object
-    key.data.energy = 600
-    key.data.size = 6
-    key.data.color = srgb("#ffd6a0")[:3]
-    key.rotation_euler = (math.radians(65), 0, 0)
-    dust = template(ico("dust", (0, 0, 0), (0.02, 0.02, 0.02), emissive("dust", "#ffe9c4", 0.8), subdivisions=1), base_at_zero=False)
-    drifting("dust", dust, 60, (-8, -1.5, 0.3), (8, 12, 5), (0.05, 0, 0.05), wobble=1.0, seed=8)
+    import worlds
+    worlds.cave(tod)
 
 
 WALLS = (  # main wall, lighter bricks in it, trim
@@ -1546,29 +1456,23 @@ def park(tod):
 
 
 def space(tod):
-    world_sky("night", tint="#030414")
-    bpy.ops.object.light_add(type="SUN", location=(4, -6, 10))
-    sun = bpy.context.object
-    sun.data.energy = 3.0
-    sun.data.angle = math.radians(2)
-    sun.rotation_euler = (math.radians(50), 0, math.radians(40))
-    if _blocky:
-        block_ground("#a5a8b1", "#83868f", raised=0.07)
-    else:
-        moon = plane("moon_ground", (0, 0, 0), (80, 80), varied("moon", "#8a8d96", "#b9bcc4", scale=0.8, rough=0.95), subdivisions=5)
-    crater_m = material("crater", "#6f727b", rough=0.95)
-    for x, y in scatter_xy(12, (-14, 14), (-4, 20)):
-        r = _rng.uniform(0.6, 1.8)
-        c = cylinder("crater", (x, y, 0.0), (r, r, 0.24 if _style == "roblox" else 0.08), crater_m, verts=24)
-    planet = sphere("planet", (-16, 80, 20), (7, 7, 7), varied("planet", "#3a7bd5", "#7fd3ff", scale=1.2), segments=48)
-    ring = cylinder("ring", (-16, 80, 20), (12, 12, 0.05), material("ring", "#e9c46a", rough=0.5, alpha=0.6), verts=64)
-    ring.rotation_euler = (math.radians(70), math.radians(15), 0)
-    bpy.ops.object.light_add(type="AREA", location=(-4, -7, 5))
-    fill = bpy.context.object
-    fill.data.energy = 200
-    fill.data.size = 8
-    fill.data.color = srgb("#9db4ff")[:3]
-    fill.rotation_euler = (math.radians(55), 0, math.radians(-30))
+    import worlds
+    worlds.space(tod)
+
+
+def alien_planet(tod):
+    import worlds
+    worlds.alien_planet(tod)
+
+
+def spaceship(tod):
+    import worlds
+    worlds.spaceship(tod)
+
+
+def farm(tod):
+    import worlds
+    worlds.farm(tod)
 
 
 SETTINGS = {
@@ -1590,10 +1494,14 @@ SETTINGS = {
     "bedroom": bedroom,
     "office": office,
     "space": space,
+    "alien-planet": alien_planet,
+    "spaceship": spaceship,
+    "farm": farm,
 }
 
 # sets that ignore time of day (they have their own lighting)
-INDOOR_LIKE = {"underwater", "cave", "space"} | ROOMS
+INDOOR_LIKE = {"underwater", "cave", "space", "spaceship"} | ROOMS
+
 
 def build(setting, time_of_day, style, frames, fps, seed):
     """Builds the whole set into the current scene. Raises on an unknown setting."""

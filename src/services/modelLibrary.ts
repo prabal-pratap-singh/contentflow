@@ -7,7 +7,7 @@ import { type AssetStore, fileSha256 } from './assetStore.js';
 import { readGlb } from './glb.js';
 
 const INDEX_KEY = 'models/index.json';
-export const MODEL_GROUPS: ModelGroup[] = ['animal', 'human', 'roblox', 'minecraft'];
+export const MODEL_GROUPS: ModelGroup[] = ['animal', 'human', 'blocky', 'roblox', 'minecraft'];
 
 /**
  * Reusable 3D model library backed by cloud storage.

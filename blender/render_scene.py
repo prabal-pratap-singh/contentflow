@@ -26,7 +26,7 @@ random.seed(spec["sceneId"])
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
-ROOMS = ("indoor-room", "kitchen", "bedroom", "office")
+ROOMS = ("indoor-room", "kitchen", "bedroom", "office", "spaceship")
 
 # ---- render settings -------------------------------------------------------
 for engine in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
@@ -67,7 +67,7 @@ else:
 # halves their render time, for a slight grain in the shadows. Don't drop a light's shadow
 # instead: without the ceiling light's, the actors seem to float.
 # The outdoor places are dense, so a sample costs more there; 20 look the same as 32 and keep them in budget.
-OUTDOORS = {"meadow", "forest", "riverbank", "lake", "park", "ocean", "beach", "desert", "snow", "sky"}
+OUTDOORS = {"meadow", "forest", "riverbank", "lake", "park", "ocean", "beach", "desert", "snow", "sky", "space", "alien-planet", "farm", "cave"}
 in_room = spec.get("setting") in ROOMS
 eevee = scene.eevee
 eevee.taa_render_samples = int(spec.get("samples", 16 if in_room else 20 if spec.get("setting") in OUTDOORS else 32))
@@ -82,6 +82,7 @@ if hasattr(eevee, "volumetric_tile_size"):
 # ---- world + set -----------------------------------------------------------
 # sets.py lives next to this script; Blender doesn't add the script's folder to the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import motions  # noqa: E402
 import sets  # noqa: E402
 
 setting = sets.build(
@@ -111,6 +112,31 @@ def is_swimmer(actions):
     return "swim" in names and "idle" not in names and "walk" not in names
 
 
+def in_style(m):
+    """The shared blocky models get the surface of the video's style: plastic, or pixels that move along
+    with the body."""
+    nt = m.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    if style == "roblox":
+        bsdf.inputs["Roughness"].default_value = 0.35
+        return
+    new, link = nt.nodes.new, nt.links.new
+    base = bsdf.inputs["Base Color"]
+    if not base.is_linked:
+        return
+    snap, dice, level, mix = new("ShaderNodeVectorMath"), new("ShaderNodeTexWhiteNoise"), new("ShaderNodeMapRange"), new("ShaderNodeMix")
+    snap.operation, mix.data_type, mix.blend_type = "SNAP", "RGBA", "MULTIPLY"
+    snap.inputs[1].default_value = (0.0613, 0.0613, 0.0613)  # about 16 pixels over the height of the body
+    level.inputs["To Min"].default_value, level.inputs["To Max"].default_value = 0.8, 1.08
+    mix.inputs["Factor"].default_value = 1.0
+    link(new("ShaderNodeTexCoord").outputs["Generated"], snap.inputs[0])  # measured on the rest pose
+    link(snap.outputs[0], dice.inputs["Vector"])
+    link(dice.outputs["Value"], level.inputs["Value"])
+    link(base.links[0].from_socket, mix.inputs[6])
+    link(level.outputs[0], mix.inputs[7])
+    link(mix.outputs[2], base)
+
+
 def import_actor(actor):
     before = set(bpy.data.objects)
     actions_before = set(bpy.data.actions)
@@ -127,6 +153,9 @@ def import_actor(actor):
         if o.parent is None:
             o.parent = holder
     actions = [a for a in bpy.data.actions if a not in actions_before]
+    for m in {s.material for o in new if o.type == "MESH" for s in o.material_slots if s.material}:
+        if m.name.startswith("Atlas") and style in ("roblox", "minecraft"):
+            in_style(m)
     # Measure the rest pose: the importer leaves some clip playing, and a grazing or crouching
     # pose would make the same model come out bigger in one scene than in the next.
     rigs = [o.data for o in new if o.type == "ARMATURE"]
@@ -187,9 +216,11 @@ def resize(cast):
 
 # Downloaded models name their clips differently, so each action lists what to look for.
 CLIP_NAMES = {
-    "idle": ("idle", "stand", "breath", "survey", "swimming_normal", "swim"),
+    "idle": ("idle", "stand", "breath", "survey", "swimming_normal", "swim", "flying"),
     "talk": ("talk", "speak", "chat"),
     "wave": ("wave", "waving", "greet", "hello"),
+    "nod": ("yes", "nod"),
+    "shake-head": ("no",),
     "walk": ("walk", "swimming_normal", "swim"),
     "run": ("run", "sprint", "gallop", "walk", "swimming_fast"),
     "jump": ("jump", "hop", "swimming_impulse"),
@@ -197,20 +228,67 @@ CLIP_NAMES = {
     "look-around": ("look", "survey"),
     "point": ("point", "interact"),
     "sit": ("sit",),
+    "eat": ("eating", "eat", "peck"),
 }
 
 
 def find_clip(actions, name):
     for word in CLIP_NAMES.get(name, (name,)):
-        hits = [a for a in actions if word in a.name.lower()]
+        # "no" is only a word of its own: it's also in "swimming_normal"
+        hits = [a for a in actions if (word in a.name.lower() if len(word) > 2 else word == a.name.lower())]
         if hits:
             return min(hits, key=lambda a: len(a.name))  # "Walk" rather than "Walk_Carry"
     return None
 
 
-def play_clip(armatures, actions, name):
+UNDERWATER = spec.get("setting") == "underwater"
+WET = ("swim", "float")
+seats, divers = [], {}  # who sits, with where their hips are; who swims like a person: holder → movement
+
+
+def shared_motion(holder, armatures, action):
+    """People and creatures on two legs move with the shared library (motions.py), which has more and
+    better movements than their own clips. Only a wave is their own."""
+    rig = next((a for a in armatures if motions.can_play(a, action)), None)
+    if not rig and UNDERWATER:  # whatever they do there, they have to stay afloat
+        rig = next((a for a in armatures if motions.can_play(a, "float")), None)
+    if not rig:
+        return False
+    motion = motions.named(action) or "float"
+    if UNDERWATER:
+        motion = "swim" if motion in ("walk", "run", "swim", "sneak", "push") else "float"
+        divers[holder] = motion
+    elif motion in WET:
+        motion = "walk" if motion == "swim" else "idle"
+    speed = PACE[motion][1] if motion in PACE else 1.0
+    # two talkers shouldn't move in step, but what happens once starts at the beginning
+    start = 0 if motion in motions.ONCE else random.uniform(0, 3)
+    hips = motions.play(rig, motion, fps, start=start, rate=speed)
+    if motion.startswith("sit"):
+        seats.append((holder, hips))
+    return True
+
+
+def seat(holder, hips):
+    """Something to sit on: a wooden stool, or a block in the blocky styles."""
+    k = holder.scale.x
+    top = hips.z * k - 0.13 * PER_METRE + holder.location.z
+    place = (holder.location.x + hips.x * k, holder.location.y + hips.y * k)
+    wood = sets.material("seat", "#a8713f", rough=0.7)
+    if style in ("roblox", "minecraft"):
+        sets.cube("seat", (*place, top / 2), (0.62, 0.62, top), wood)
+        return
+    sets.cylinder("seat", (*place, top - 0.04), (0.3, 0.3, 0.08), wood, verts=24)
+    for i in range(4):
+        a = math.tau * (i + 0.5) / 4
+        sets.cylinder("seat_leg", (place[0] + 0.19 * math.cos(a), place[1] + 0.19 * math.sin(a), (top - 0.08) / 2), (0.035, 0.035, top - 0.08), wood, verts=10)
+
+
+def play_clip(holder, armatures, actions, name):
     """Loop the clip for an action. Without one, loop the idle clip, so the model isn't frozen
     in its rest pose, and return False so the caller adds root motion too."""
+    if not ("wav" in name.lower() and not UNDERWATER) and shared_motion(holder, armatures, name):
+        return True
     for a in armatures:
         if not a.animation_data:
             continue
@@ -226,6 +304,27 @@ def play_clip(armatures, actions, name):
                 fc.modifiers.new("CYCLES")
         return exact is not None
     return False
+
+
+# Walking on the spot looks odd, so whoever walks or runs comes towards the camera and is at their planned
+# place at the end. How far they come (less in a room, where the wall is close) and how fast their legs go.
+SECONDS = frames / fps
+NATURAL = {"walk": 1.5, "run": 3.4, "sneak": 0.7, "stagger": 0.6}  # units per second
+ROOM = 1.3 if in_room else 2.9
+PACE = {}
+for gait, natural in NATURAL.items():
+    way = min(natural * SECONDS, ROOM)
+    PACE[gait] = (way, min(1.0, max(0.7, way / SECONDS / natural)))
+
+
+def approach(holder, gait):
+    y = holder.location.y
+    for f, back in ((1, PACE[gait][0]), (frames, 0.0)):
+        holder.location.y = y + back
+        holder.keyframe_insert("location", index=1, frame=f)
+    for fc in holder.animation_data.action.fcurves:
+        for point in fc.keyframe_points:
+            point.interpolation = "LINEAR"
 
 
 def procedural(holder, action):
@@ -308,15 +407,26 @@ def spread(cast):
         x += hi - lo + GAP
 
 
-cast, needs_motion, measured = [], [], []
+cast, needs_motion, measured, walkers = [], [], [], []
 for actor in spec["actors"]:
     holder, objects, actions, measures = import_actor(actor)
     measured.append((holder, actor.get("size") or {}, measures))
     cast.append((holder, objects))
-    if not play_clip([o for o in objects if o.type == "ARMATURE"], actions, actor["action"]):
+    if not play_clip(holder, [o for o in objects if o.type == "ARMATURE"], actions, actor["action"]):
         needs_motion.append((holder, actor["action"]))
+    elif motions.named(actor["action"]) in PACE and holder not in swimmers and holder not in divers:
+        walkers.append((holder, motions.named(actor["action"])))
 resize(measured)
+for holder, motion in divers.items():
+    if motion == "swim":  # seen from the side, like the fish
+        holder.rotation_euler.z = math.radians(-SWIMMER_TURN if holder.location.x > 0 else SWIMMER_TURN)
+    bpy.context.view_layer.update()
+    holder.location.z += (0.45 if motion == "float" else 1.1) - min(p.z for p in bounds(dict(cast)[holder]))
 spread(cast)
+for holder, hips in seats:
+    seat(holder, hips)
+for holder, gait in walkers:
+    approach(holder, gait)
 for holder, action in needs_motion:  # after spread: this motion starts from the final position
     procedural(holder, action)
 

@@ -7,7 +7,7 @@ export type Platform = 'instagram' | 'youtube';
 /** The look of a whole video: people, animals and surroundings (src/policies/videoStyles.ts). */
 export type VideoStyle = 'cartoon' | 'roblox' | 'minecraft';
 /** The folders of the model library. Cartoon videos use both animal and human. */
-export type ModelGroup = 'animal' | 'human' | 'roblox' | 'minecraft';
+export type ModelGroup = 'animal' | 'human' | 'blocky' | 'roblox' | 'minecraft';
 
 export interface ContentBrief {
   topic: string;

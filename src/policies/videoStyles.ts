@@ -21,11 +21,11 @@ export const VIDEO_STYLES: Record<VideoStyle, StyleInfo> = {
   },
   roblox: {
     look: 'toy-like world of smooth, bright plastic blocks with studs; people and animals are built from simple rounded blocks',
-    models: ['roblox'],
+    models: ['roblox', 'blocky'],
   },
   minecraft: {
     look: 'voxel world made of cubes; people, animals, plants and furniture are all built from cubes',
-    models: ['minecraft'],
+    models: ['minecraft', 'blocky'],
   },
 };
 
