@@ -46,3 +46,11 @@ test('reports actions that are aimed at nothing', () => {
   const problem = targetsProblem(scene('s1', { actions: { Ana: [{ do: 'walk', to: 'right' }, { do: 'talk', to: 'Cy' }], Bo: [{ do: 'give', to: 'Ana' }] } }))!;
   assert.match(problem, /must be the last action.*"to" must be.*needs "show"/s);
 });
+
+test('shooting with the bow needs time, and somebody or a side to aim at', () => {
+  const shoot = (to: string, durationSec: number) => targetsProblem(scene('s1', { durationSec, actions: { Ana: [{ do: 'shoot', to }] } }));
+  assert.equal(shoot('Bo', 6), undefined);
+  assert.equal(shoot('right', 6), undefined);
+  assert.match(shoot('effect', 6)!, /can't be aimed at an effect/);
+  assert.match(shoot('Bo', 2)!, /at least 4 s/);
+});

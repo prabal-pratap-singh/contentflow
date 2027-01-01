@@ -18,12 +18,13 @@ from mathutils import Matrix, Quaternion, Vector
 
 FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "props", "motions.npz")
 FPS = 30  # of the file
+MADE = {"shoot": 140 / 30}  # not in the file but worked out for every scene (archery.py): how long it takes
 
 # What a script may ask for, and the movement that shows it. The first word found in the action counts.
 WORDS = (
     ("sit-talk", "sit-talk"), ("sit", "sit"), ("shake", "shake-head"), ("disagree", "shake-head"), ("nod", "nod"), ("agree", "nod"),
     ("fold", "fold-arms"), ("cross", "fold-arms"), ("sneak", "sneak"), ("crouch", "crouch"), ("hide", "crouch"), ("push", "push"),
-    ("pick", "pick-up"), ("grab", "pick-up"), ("take", "pick-up"), ("eat", "eat"), ("drink", "eat"), ("taste", "eat"), ("throw", "throw"),
+    ("pick", "pick-up"), ("grab", "pick-up"), ("take", "pick-up"), ("eat", "eat"), ("drink", "eat"), ("taste", "eat"), ("throw", "throw"), ("shoot", "shoot"), ("aim", "shoot"),
     ("swim", "swim"), ("float", "float"), ("dive", "swim"), ("harvest", "harvest"), ("plant", "plant"), ("dig", "plant"), ("repair", "fix"),
     ("fix", "fix"), ("build", "fix"), ("phone", "phone"), ("call", "phone"), ("get-up", "get-up"), ("wake", "get-up"), ("stagger", "stagger"),
     ("look", "look-around"), ("search", "look-around"), ("point", "point"), ("show", "point"), ("explain", "talk"), ("talk", "talk"),
@@ -31,7 +32,7 @@ WORDS = (
     ("walk", "walk"), ("idle", "idle"), ("stand", "idle"),
 )
 
-ONCE = ("jump", "pick-up", "eat", "throw", "plant", "harvest", "get-up", "point", "nod", "shake-head")  # begin at their beginning
+ONCE = ("jump", "pick-up", "eat", "throw", "shoot", "plant", "harvest", "get-up", "point", "nod", "shake-head")  # begin at their beginning
 
 _data = None
 forward = {}  # armature → how fast the steps of the last walk or run take it forward, in its own units per second
@@ -52,6 +53,8 @@ def load():
 
 def length(motion):
     """Seconds that a movement takes at its normal speed."""
+    if motion in MADE:
+        return MADE[motion]
     return (len(load()[f"{motion}/hips"]) - 1) / FPS
 
 
@@ -157,7 +160,7 @@ def soles_of(rig, feet):
 
 
 def can_play(rig, action):
-    return bool(named(action) and skeleton(rig))
+    return bool(named(action) not in (None, *MADE) and skeleton(rig))
 
 
 def play(rig, action, fps, start=0.0, rate=1.0, stride=1.0):

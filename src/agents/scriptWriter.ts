@@ -25,7 +25,7 @@ Rules:
 - Characters must be ORIGINAL. Never use real game characters, mascots, brands or real people.
 - Every visual must be achievable with a few 3D characters, a simple environment and basic actions
   (idle, walk, run, wave, talk, jump, point, dance, sit, look-around; people can also nod, shake-head,
-  fold-arms, crouch, sneak, push, pick-up, throw, give, eat, phone, plant, harvest, fix, get-up).
+  fold-arms, crouch, sneak, push, pick-up, throw, give, eat, phone, plant, harvest, fix, get-up, shoot; an eagle can also fly and flap).
 - Give each character 1–3 actions per scene, in the order they happen; about one per 2–3 seconds
   (e.g. walk, look-around, talk). They follow the narration: who speaks or explains ends with talk. They share the
   scene's time, so a 3 s scene has room for one or two. get-up starts lying down, so it can only come first.
@@ -33,8 +33,12 @@ Rules:
   scene's narration. Use it for gestures and reactions (point, jump, nod, throw), not for every action.
 - Characters do things WITH each other. Aim an action with "to": { "do": "talk", "to": "<name>" } looks at that character,
   { "do": "point", "to": "effect" } points at the effect, { "do": "walk", "to": "<name>" } goes up to them,
-  { "do": "give", "to": "<name>", "show": "<object>" } hands something over. Who explains something to the viewer
+  { "do": "give", "to": "<name>", "show": "<object>" } hands something over,
+  { "do": "shoot", "to": "<name>"|"left"|"right" } shoots an arrow with a bow. Who explains something to the viewer
   talks without "to". Others look at the speaker and at new effects by themselves.
+- shoot is archery: bow, quiver and arrow appear by themselves. It takes 4–5 s, so give it a scene of at least 5 s with at most
+  one other action of that character, in a wide shot, outdoors. The arrow always misses a character and sticks in the
+  ground beside it; never say or show that somebody is hit or hurt.
 - Connect the scenes: each one follows from what happened before, with one goal or question running through the video.
   To go somewhere else, end the scene with { "do": "walk", "to": "right" }: the character leaves and walks into the next
   scene from the other side by itself. Stay in one setting for at least two scenes unless the story moves, and give the

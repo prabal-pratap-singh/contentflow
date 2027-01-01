@@ -11,6 +11,8 @@ const other = (side: Side): Side => (side === 'left' ? 'right' : 'left');
 const isSide = (to?: string): to is Side => to === 'left' || to === 'right';
 /** An action shorter than this can't be recognised (blender/acting.py, SHORTEST). */
 const SHORTEST_ACTION = 1.3;
+/** Taking an arrow, drawing the bow and shooting can't be seen in less (blender/acting.py, LEAST). */
+const SHOOT_SECONDS = 4;
 
 export interface StagedScene {
   /** Everybody in the scene from left to right; a character keeps its side in the whole video. */
@@ -96,6 +98,10 @@ export function targetsProblem(scene: Scene): string | undefined {
       if (a.to === c) problems.push(`${where} can't be aimed at ${c} itself`);
       else if (a.to && !isSide(a.to) && a.to !== 'effect' && !scene.characters.includes(a.to)) problems.push(`${where}: "to" must be left, right, effect or another character of this scene`);
       if (travels && isSide(a.to) && i < list.length - 1) problems.push(`${where} to the ${a.to} leaves the scene, so it must be the last action`);
+      if (/^shoot/.test(a.do)) {
+        if (a.to === 'effect') problems.push(`${where} can't be aimed at an effect: "to" must be left, right or another character`);
+        if (scene.durationSec < SHOOT_SECONDS) problems.push(`${where} needs a scene of at least ${SHOOT_SECONDS} s`);
+      }
       if (/^give/.test(a.do)) {
         if (!a.to || !scene.characters.includes(a.to)) problems.push(`${where} needs "to": the character who gets it`);
         if (!a.show || !(SHAPES as readonly string[]).includes(a.show)) problems.push(`${where} needs "show", one of: ${SHAPES.join(', ')}`);

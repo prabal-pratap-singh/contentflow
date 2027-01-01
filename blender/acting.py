@@ -10,8 +10,14 @@ import motions
 
 SHORTEST = 1.3  # seconds: a shorter action can't be recognised
 BLEND = 0.35  # seconds it takes to go from one action over into the next
+LEAST = {"shoot": 3.2}  # these need longer
 # How much of the scene an action gets compared with the others. What happens once takes its own time.
 WEIGHT = {"talk": 1.5, "sit-talk": 1.5, "fix": 1.5, "phone": 1.3, "stagger": 0.8}
+
+
+def need(action):
+    """The least time an action has to get."""
+    return LEAST.get(motions.named(action), SHORTEST)
 
 
 class Do(str):
@@ -45,8 +51,9 @@ def schedule(actions, frames, fps, starts=None):
             groups[-1][1].append(action)
             continue
         earliest = groups[-1][0] + SHORTEST * len(groups[-1][1])
-        latest = seconds - SHORTEST * (len(wanted) - i)
-        groups.append((min(max(at, earliest), latest), [action]))
+        latest = max(earliest, seconds - sum(need(a) for a, _ in wanted[i:]))
+        ready = groups[-1][0] + sum(need(a) for a in groups[-1][1])  # when what comes before is finished
+        groups.append((min(max(at, ready), latest), [action]))
     parts = []
     for (at, names), end in zip(groups, [*(g[0] for g in groups[1:]), seconds]):
         offset = round(at * fps)
@@ -62,7 +69,8 @@ def share(actions, frames, fps):
     even = seconds / len(actions)
     names = [motions.named(a) for a in actions]
     own = [min(max(motions.length(n), SHORTEST), even * 1.4) if n in motions.ONCE else None for n in names]
-    left = seconds - sum(o for o in own if o)
+    own = [o and max(o, min(need(a), seconds - SHORTEST * (len(actions) - 1))) for a, o in zip(actions, own)]
+    left = max(SHORTEST * own.count(None), seconds - sum(o for o in own if o))
     weights = [WEIGHT.get(n, 1.0) for n in names]
     loose = sum(w for w, o in zip(weights, own) if o is None)
     lengths = [o if o is not None else left * w / loose for w, o in zip(weights, own)]
@@ -101,7 +109,10 @@ def join(rig, clips, parts, frames, fps):
         total = np.zeros((frames, len(indices)))
         for i, (weight, (name, first, _, _)) in enumerate(zip(weights, parts)):
             used = np.nonzero(weight)[0]
-            rest = [1.0 if path.endswith("scale") or (turn and k == 0) else 0.0 for k in indices]
+            if path.startswith("pose.bones"):
+                rest = [1.0 if path.endswith("scale") or (turn and k == 0) else 0.0 for k in indices]
+            else:  # of the skeleton itself, which has a size of its own in some models: our own steps don't set it
+                rest = [float(getattr(rig, path)[k]) for k in indices]
             values = np.zeros((len(used), len(indices)))
             once = motions.named(name) in motions.ONCE
             for column, k in enumerate(indices):

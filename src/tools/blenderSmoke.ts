@@ -33,13 +33,23 @@ const CHARACTERS: Record<Body, { kind: string; description: string; size: RealSi
   octopus: { kind: 'octopus', size: { length: 0.6 }, description: 'an orange octopus', colors: ['#ff8a3c', '#ffc48a'] },
 };
 
+/** Characters from the model library, for what the made ones can't do: the archer needs fingers, and the dinosaurs' skeletons have a size of their own. */
+const FROM_LIBRARY = {
+  archer: { file: 'human/medieval-woman.glb', size: { height: 1.7 } },
+  eagle: { file: 'animal/eagle.glb', size: { height: 0.9 } },
+  apatosaurus: { file: 'animal/apatosaurus.glb', size: { height: 7 } },
+  't-rex': { file: 'animal/t-rex.glb', size: { height: 4.8 } },
+} satisfies Record<string, { file: string; size: RealSize }>;
+type Member = Body | keyof typeof FROM_LIBRARY;
+const sizeOf = (m: Member): RealSize => (m in FROM_LIBRARY ? FROM_LIBRARY[m as keyof typeof FROM_LIBRARY] : CHARACTERS[m as Body]).size;
+
 interface Case {
   name: string;
   style: VideoStyle;
   setting: SceneSetting;
   timeOfDay: TimeOfDay;
   /** Who is in it, from left to right. */
-  cast: Body[];
+  cast: Member[];
   /** Several actions and shots, in a clip long enough to show them all. */
   story?: { seconds: number; /** Fewer frames for a case that only has to show what things look like. */ fps?: number; actions: string[][]; starts?: (number | null)[][]; targets?: (string | null)[][]; shows?: (string | null)[][]; enter?: SceneActor['enter'][]; shots: Shot[]; effects?: TimedEffect[]; words?: SpokenWord[] };
 }
@@ -90,6 +100,45 @@ const TOGETHER: Case[] = [
   {
     name: 'together-underwater', style: 'cartoon', setting: 'underwater', timeOfDay: 'day', cast: ['octopus', 'fish'],
     story: { seconds: 6, fps: 15, actions: [['talk'], ['swim', 'idle', 'swim']], targets: [['B'], ['A', null, 'right']], enter: ['here', 'right'], shots: [{ view: 'wide' }] },
+  },
+];
+
+/** The bow: a person with fingers to both sides, a cube person, and the eagle's own movements. */
+const WITH_BOW: Case[] = [
+  {
+    name: 'bow-eagle', style: 'cartoon', setting: 'desert', timeOfDay: 'sunset', cast: ['archer', 'eagle'],
+    story: { seconds: 9, fps: 15, actions: [['walk', 'shoot'], ['idle', 'look-around']], targets: [[null, 'B']], shots: [{ view: 'wide' }] },
+  },
+  {
+    name: 'bow-left', style: 'cartoon', setting: 'forest', timeOfDay: 'day', cast: ['eagle', 'archer'],
+    story: { seconds: 9.4, fps: 15, actions: [['idle', 'flap'], ['shoot']], targets: [[], ['A']], shots: [{ view: 'wide' }, { view: 'medium', on: 'B' }] },
+  },
+  {
+    name: 'bow-away', style: 'cartoon', setting: 'meadow', timeOfDay: 'day', cast: ['archer', 'eagle'],
+    story: { seconds: 7, fps: 15, actions: [['shoot', 'talk'], ['fly']], targets: [['right', null]], shots: [{ view: 'wide' }] },
+  },
+  {
+    name: 'bow-blocky', style: 'minecraft', setting: 'farm', timeOfDay: 'day', cast: ['person', 'quadruped'],
+    story: { seconds: 5, fps: 15, actions: [['shoot'], ['idle']], targets: [['B']], shots: [{ view: 'wide' }] },
+  },
+];
+
+/** Much bigger than the stage: they stand behind it at their real size, and have to keep it when they walk. */
+const WITH_GIANTS: Case[] = [
+  {
+    name: 'giant-arrives', style: 'cartoon', setting: 'meadow', timeOfDay: 'day', cast: ['person', 'apatosaurus'],
+    story: {
+      seconds: 8, fps: 12, actions: [['idle', 'point', 'talk'], ['walk', 'idle']], targets: [[null, 'B', null]], enter: ['here', 'right'],
+      shots: [{ view: 'wide' }, { view: 'close-up', on: 'B' }, { view: 'medium', on: 'A' }], effects: [{ effect: 'arrow', on: 'B', start: 1.5 }],
+    },
+  },
+  {
+    name: 'giant-leaves', style: 'roblox', setting: 'city-street', timeOfDay: 'day', cast: ['person', 't-rex'],
+    story: { seconds: 6, fps: 12, actions: [['look-around'], ['idle', 'walk']], targets: [[], [null, 'left']], shots: [{ view: 'medium', on: 'B' }, { view: 'wide' }] },
+  },
+  {
+    name: 'giant-pair', style: 'cartoon', setting: 'desert', timeOfDay: 'sunset', cast: ['t-rex', 'apatosaurus'],
+    story: { seconds: 4, fps: 12, actions: [['walk'], ['idle']], shots: [{ view: 'wide', move: 'push-in' }] },
   },
 ];
 
@@ -217,6 +266,8 @@ function allCases(): Case[] {
     ...STORIES,
     ...WITH_EFFECTS,
     ...TOGETHER,
+    ...WITH_BOW,
+    ...WITH_GIANTS,
     ...WITH_FACES,
     { name: 'meadow-sunset', style: 'cartoon', setting: 'meadow', timeOfDay: 'sunset', cast: ['bird', 'bug'] },
     { name: 'forest-night', style: 'cartoon', setting: 'forest', timeOfDay: 'night', cast: ['snake', 'bird'] },
@@ -275,6 +326,11 @@ async function blender(script: string, specPath: string) {
 async function buildCharacters(cases: Case[], dir: string) {
   const models = new Map<string, string>();
   for (const key of new Set(cases.flatMap((c) => c.cast.map((b) => `${c.style}-${b}`)))) {
+    const own = Object.entries(FROM_LIBRARY).find(([name]) => key.endsWith(`-${name}`));
+    if (own) {
+      models.set(key, resolve(config.modelsDir, own[1].file));
+      continue;
+    }
     const body = BODY_NAMES.find((b) => key.endsWith(`-${b}`))!;
     const out = join(dir, `${key}.glb`);
     const specPath = join(dir, `${key}.character.json`);
@@ -296,7 +352,7 @@ function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: n
     size,
     width: Math.round((size * config.render.masterWidth) / config.render.masterSize / 2) * 2,
     actors: c.cast.map((body, i) => ({
-      name: 'AB'[i], modelPath: models.get(`${c.style}-${body}`)!, size: CHARACTERS[body].size,
+      name: 'AB'[i], modelPath: models.get(`${c.style}-${body}`)!, size: sizeOf(body),
       actions: (c.story?.actions ?? walkAndTalk)[i] ?? ['idle'], starts: c.story?.starts?.[i], targets: c.story?.targets?.[i], shows: c.story?.shows?.[i], enter: c.story?.enter?.[i], position: { x: c.cast.length === 1 ? 0 : i ? 0.35 : -0.35, z: 0.5 },
     })),
     environment: c.setting,

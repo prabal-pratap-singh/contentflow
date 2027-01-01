@@ -41,6 +41,7 @@
   "human/little-alien": ["baby-alien"],
   "human/robot": ["android", "droid"],
   "animal/red-panda-astronaut": ["space-panda"],
+  "animal/eagle": ["golden-eagle", "bald-eagle", "hawk", "falcon", "bird-of-prey"],
   "animal/frog-astronaut": ["space-frog"],
   "blocky/chicken": ["hen"]
 }

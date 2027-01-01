@@ -86,10 +86,12 @@ if hasattr(eevee, "volumetric_tile_size"):
 # sets.py lives next to this script; Blender doesn't add the script's folder to the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import acting  # noqa: E402
+import archery  # noqa: E402
 import effects  # noqa: E402
 import faces  # noqa: E402
 import fxkit  # noqa: E402
 import gait  # noqa: E402
+import giants  # noqa: E402
 import interact  # noqa: E402
 import motions  # noqa: E402
 import sets  # noqa: E402
@@ -104,6 +106,7 @@ setting = sets.build(
     seed=spec.get("place") or spec["sceneId"],
 )
 print("set", setting)
+set_parts = [o for o in scene.objects if o.parent is None]
 
 # ---- actors ----------------------------------------------------------------
 STAGE_HALF_WIDTH = 2.2  # world units at |x|=1 → stays inside the 9:16 centre crop
@@ -197,6 +200,7 @@ PER_METRE = 2.0 / ADULT  # the sets are built for people 2 units tall
 SMALLEST, CLOSE_UP, LARGEST = 0.35, 1.7, 3.4 if in_room else 4.5
 
 
+too_big = set()  # holders of giants (giants.py)
 measures_of = {}  # holder → its height, its extent (what fills the picture) and how far its origin is above its feet
 
 
@@ -205,8 +209,9 @@ def resize(cast):
 
     What fills the picture is an actor's extent: its height, or for long ones a bit less than
     their length. If even the biggest is small (a fox on its own) all are enlarged together, as
-    in a close-up, and if it's huge (a T-rex) all are made smaller. The one exception to real
-    proportions: nobody gets smaller than SMALLEST, or a bee next to a person couldn't be seen."""
+    in a close-up, and if it's huge all are made smaller, unless there is room for a giant behind
+    the stage (giants.py): then everybody has their real size. The one exception to real proportions:
+    nobody gets smaller than SMALLEST, or a bee next to a person couldn't be seen."""
     sizes = []
     for holder, real, (low, high, length) in cast:
         tall, length = max(high - low, 1e-3), max(length, 1e-3)
@@ -216,6 +221,10 @@ def resize(cast):
     biggest = max((scale * extent for _, scale, extent, _, _ in sizes), default=1.0)
     largest = min(LARGEST, 3.8) if swimmers else LARGEST  # long ones need room at the sides
     zoom = min(max(1.0, CLOSE_UP / biggest), largest / biggest)
+    if not swimmers:
+        too_big.update(giants.pick([(holder, scale * extent) for holder, scale, extent, _, _ in sizes], LARGEST, spec.get("setting")))
+    if too_big:
+        zoom = 1.0
     for holder, scale, extent, low, high in sizes:
         scale *= max(zoom, SMALLEST / (scale * extent))
         holder.scale = [scale] * 3
@@ -243,6 +252,8 @@ CLIP_NAMES = {
     "point": ("point", "interact"),
     "sit": ("sit",),
     "eat": ("eating", "eat", "peck"),
+    "fly": ("fly", "flap"),
+    "flap": ("flap", "fly"),
 }
 
 
@@ -348,6 +359,7 @@ class Act:
     def __init__(self, name, holder, objects, actions, wanted, starts, enter, others):
         self.name, self.holder, self.objects = name, holder, objects
         self.swims = holder in swimmers
+        self.giant = None  # giants.Giant for who doesn't fit on the stage
         self.parts = acting.schedule(wanted, frames, fps, starts)
         names = [motions.named(a) for a, *_ in self.parts]
         self.trips = interact.trips(self.parts, names, enter, others)
@@ -355,6 +367,9 @@ class Act:
         on_foot = holder not in swimmers and not UNDERWATER
         self.sits = [i for i, n in enumerate(names) if n in ("sit", "sit-talk") and on_foot and any(motions.can_play(a, "sit") for a in armatures)]
         self.names, self.clips_of, self.armatures, self.enter = names, actions, armatures, enter
+        # with the bow (archery.py); who sits or floats keeps doing that
+        self.shoots = [i for i, n in enumerate(names) if n == "shoot" and on_foot and not self.sits]
+        self.plans, self.archer, self.props, self.back, self.fps = {}, None, [], 0.0, fps
         self.walks = {i: 0.0 for i, n in enumerate(names) if n in NATURAL and on_foot and i not in self.trips}  # part → how far
         # on the way to a seat they come from the side, or they'd walk through it
         self.entries = {i for i in self.walks if self.sits and i < self.sits[0]}
@@ -367,9 +382,15 @@ class Act:
         self.alone = []  # parts for which the model has no clip
         clips = {a: [] for a in self.armatures}
         for i, (action, _, _, speed) in enumerate(self.parts):
+            if i in self.plans and self.archer:
+                for a in self.armatures:
+                    clips[a].append(self.archer.clip(i, self.plans[i]) if a is self.archer.rig else a.animation_data and a.animation_data.action)
+                    if a is self.archer.rig:
+                        a.animation_data.action = clips[a][-1]
+                continue
             # pointing at something and giving are made by interact.py, on top of standing still
             aimed = action == "give" or (self.names[i] == "point" and (getattr(action, "to", None) or happenings))
-            if not play_clip(self.holder, self.armatures, self.clips_of, "idle" if aimed else action, self.rates.get(i, speed), self.steps.get(i, 1.0)):
+            if not play_clip(self.holder, self.armatures, self.clips_of, "idle" if aimed or self.names[i] == "shoot" else action, self.rates.get(i, speed), self.steps.get(i, 1.0)):
                 self.alone.append(i)
             for a in self.armatures:
                 clips[a].append(a.animation_data.action if a.animation_data else None)
@@ -413,7 +434,7 @@ class Act:
             for i in self.trips:
                 _, first, last, _ = self.parts[i]
                 self.fit(i, max(0.15 * self.pace(i), gone[first:last].sum() / seconds[i]))
-        for group, room in ((self.entries, 2.6), (set(self.walks) - self.entries, 0.8 if self.enter == "here" else RUN_UP if "run" in self.names else ROOM)):  # who was there already doesn't start far away again
+        for group, room in ((self.entries, 2.6), (set(self.walks) - self.entries, 0.8 if self.enter == "here" else max(0.6, (RUN_UP if "run" in self.names else ROOM) - self.back))):  # who was there already doesn't start far away again
             group = sorted(i for i in group if not (self.sits and self.sits[0] < i < self.sits[-1]))  # there is one seat, so they have to stay with it
             wanted = sum(self.pace(i) * seconds[i] for i in group)
             for i in group:
@@ -425,9 +446,35 @@ class Act:
                 self.fit(i, length / seconds[i])
         self.animate()
 
+    def home_at(self, gone):
+        """The planned place, and how far along their way they are."""
+        return Vector((self.holder.location.x + gone, self.holder.location.y, 0))
+
+    def take_aim(self, acts, homes, widths, edge):
+        """Works out the shots with the bow, once it's known who stands where."""
+        acts = {n: a for n, a in acts.items() if n in homes}  # nobody shoots at a giant
+        ways = {}
+
+        def gone(act, f):
+            if act.name not in ways:
+                ways[act.name] = interact.travel(act, acts, homes, widths, edge, frames)[0]
+            return float(ways[act.name][f - 1])
+
+        self.plans = archery.plans(self, acts, gone, widths, {n: measures_of[a.holder][0] for n, a in acts.items()})
+        rig = next((a for a in self.armatures if archery.fits(a)), None)
+        if rig:
+            self.archer = archery.Archer(rig, next(iter(self.plans.values()))["flip"])
+            self.archer.prepare(self.plans)
+            self.props += self.archer.props
+            actor_objects.extend(self.archer.props)
+            self.animate()
+            self.archer.equip(self.plans, frames)
+
     def perform(self, acts, homes, widths, edge):
         """Moves the actor over the stage. Called when everybody has their place."""
         self.set_out(acts, homes, widths, edge)
+        if self.shoots:
+            self.take_aim(acts, homes, widths, edge)
         holder = self.holder
         side = -1 if holder.location.x < 0 else 1
         x, y, z, turn = (np.zeros(frames) for _ in range(4))
@@ -447,6 +494,8 @@ class Act:
             elif i in self.routes:
                 aside[here], ahead[here], way_there[here] = (v(t) for v in self.routes[i])
                 ahead[:first - 1] += self.walks[i]
+            elif i in self.plans:
+                turn[here] = self.plans[i]["heading"] - self.holder.rotation_euler.z
         x, y = (acting.smooth(v, fps, 0.5 if self.sits else acting.BLEND) for v in (x, y))
         # a bit only: that would cut off the corners of a way, and the feet would slide
         x, y = x + acting.smooth(aside, fps, 0.1), y + acting.smooth(ahead, fps, 0.1)
@@ -589,6 +638,16 @@ def spread(cast):
         x += hi - lo + GAP
 
 
+def head_of(act):
+    """The bone at the base of the head: (armature, bone name), or None."""
+    for o in act.objects:
+        if o.type == "ARMATURE":
+            heads = [b.name for b in o.data.bones if "head" in b.name.lower()]
+            if heads:
+                return o, min(heads, key=len)
+    return None
+
+
 cast, measured, acts, widths = [], [], {}, {}
 happenings = effects.timed(spec.get("effects"), frames, fps)
 fxkit.begin(scene, frames, fps)
@@ -606,27 +665,43 @@ for holder, motion in divers.items():
         holder.rotation_euler.z = math.radians(-SWIMMER_TURN if holder.location.x > 0 else SWIMMER_TURN)
     bpy.context.view_layer.update()
     holder.location.z += (0.45 if motion == "float" else 1.1) - min(p.z for p in bounds(dict(cast)[holder]))
-spread(cast)
-homes = {name: act.holder.location.copy() for name, act in acts.items()}
-wide_by = {name: widths[act.holder] for name, act in acts.items()}
-edge = interact.edges(homes, wide_by, *({n: measures_of[a.holder][k] for n, a in acts.items()} for k in (0, 1))) if acts else {}
+spread([(holder, objects) for holder, objects in cast if holder not in too_big])
+on_stage = {name: act for name, act in acts.items() if act.holder not in too_big}
+archery.step_back(on_stage, scene)
+homes = {name: act.holder.location.copy() for name, act in on_stage.items()}
+wide_by = {name: widths[act.holder] for name, act in on_stage.items()}
+edge = interact.edges(homes, wide_by, *({n: measures_of[a.holder][k] for n, a in on_stage.items()} for k in (0, 1)), half=giants.NEAREST * giants.WIDE if too_big else None) if on_stage else {}
 for act in acts.values():
+    if act.holder in too_big:
+        act.giant = giants.Giant(act, list(on_stage.values()), head_of(act))
+for act in on_stage.values():
     act.perform(acts, homes, wide_by, edge)
-for act in acts.values():
+for act in on_stage.values():
     act.plant()
+
+
+def in_picture(actors, first, last):
+    """The places that actors take up in a shot. Somebody who comes in from the side is allowed to start outside
+    the picture, and to leave it at the end."""
+    seen = []
+    for act in actors:
+        end = min(last, act.left())
+        if end > first or len(actors) == 1:
+            end = max(end, first)
+            seen += bounds([*act.objects, *act.props], min(max(first, act.arrived()), end), end)
+    return seen
+
+
+giant_view = None
+if too_big:
+    giant_view = giants.View(in_picture(list(on_stage.values()), 1, frames), effects.needs_room(happenings))
+    ground = giants.Ground(set_parts)
+    for giant, (left, right) in giants.sides([a.giant for a in acts.values() if a.giant]).items():
+        giant.perform(giant_view, ground, left, right, frames, fps)
+    giants.clear([a.giant for a in acts.values() if a.giant], giant_view, set_parts, frames)
 
 # ---- faces -------------------------------------------------------------------
 # lids and a mouth; the rim light below has to shine on them as well
-def head_of(act):
-    """The bone at the base of the head: (armature, bone name), or None."""
-    for o in act.objects:
-        if o.type == "ARMATURE":
-            heads = [b.name for b in o.data.bones if "head" in b.name.lower()]
-            if heads:
-                return o, min(heads, key=len)
-    return None
-
-
 scene.frame_set(1)
 bpy.context.view_layer.update()
 for act in acts.values():
@@ -650,7 +725,7 @@ def rim_light():
     # light the actors only, so there's no bright patch on the ground
     linked = bpy.data.collections.new("rim_receivers")
     for o in actor_objects:
-        if o.type == "MESH":
+        if o.type == "MESH" and not any(p in too_big for p in ancestors(o)):  # a giant is behind this light
             linked.objects.link(o)
     rim.light_linking.receiver_collection = linked
 
@@ -708,11 +783,12 @@ def subject(act, first, last):
 
 beats = sorted({first for act in acts.values() for _, first, _, _ in act.parts[1:]} | {e["first"] for e in happenings if e["first"] > 1})
 everybody = list(acts.values())
+sharp = list(on_stage.values()) or everybody
 
 
 def middle(f):
     """Where the actors are, for the focus."""
-    return sum((a.home + a.walked(f) for a in everybody), Vector()) / len(everybody) if everybody else shots.AIM
+    return sum((a.home + a.walked(f) for a in sharp), Vector()) / len(sharp) if sharp else shots.AIM
 
 
 def in_the_way(act, first, last):
@@ -736,14 +812,9 @@ def in_the_way(act, first, last):
 
 def wide_frame(first, last, move):
     """The camera for a shot of everybody."""
-    # somebody who comes in from the side is allowed to start outside the picture, and to leave it at the end
-    seen = []
-    for act in everybody:
-        end = min(last, act.left())
-        if end > first or len(everybody) == 1:
-            end = max(end, first)
-            seen += bounds(act.objects, min(max(first, act.arrived()), end), end)
-    return shots.wide(seen, move, room=1.12 if effects.needs_room(happenings) else 1.0)
+    if giant_view:
+        return giant_view.frame()
+    return shots.wide(in_picture(everybody, first, last), move, room=1.12 if effects.needs_room(happenings) else 1.0)
 
 
 planned = shots.plan(spec.get("shots") if acts else None, spec.get("camera", "static"), frames, fps, beats)
@@ -753,10 +824,15 @@ spots = {}
 if happenings:
     def top_of(act, first, last):
         """The highest point of an actor in a part of the scene."""
+        if isinstance(act, giants.OnStage):
+            return act.top(first, last)
         return max((p.z for p in bounds(act.objects, first, last)), default=0.0)
 
     nearest = min((w["distance"] for w in wides.values()), default=shots.MIN_DISTANCE)
-    spots = effects.build(happenings, acts, top_of, nearest, spec, frames, fps, scene)
+    if giant_view:
+        nearest = giant_view.like_usual()
+    there = {name: giants.OnStage(act.giant, giant_view) if act.giant else act for name, act in acts.items()}
+    spots = effects.build(happenings, there, top_of, nearest, spec, frames, fps, scene)
 
 heights = {name: measures_of[act.holder][0] for name, act in acts.items()}
 stage = interact.perform(acts, spots, happenings, heights, head_of, frames, fps, scene)
@@ -766,6 +842,11 @@ for number, (shot, first, last) in enumerate(planned):
     star = acts.get(shot.get("on")) or next(iter(everybody), None)
     if view not in shots.NEAR:
         shots.film(scene, number, first, last, "wide", move, wides[number], lambda f: Vector(), middle)
+    elif star.giant:
+        frame = star.giant.near(giant_view, view == "close-up", first, last)
+        for act in on_stage.values() if frame["crowded"] else ():
+            giants.leave_out(act, first, last, frames)
+        shots.film(scene, number, first, last, view, move, frame, star.walked if view == "close-up" else lambda f: Vector(), star.giant.face)
     else:
         what = subject(star, first, last)
         face = what["at"] - Vector((0, 0.35 * what["head_size"], 0))

@@ -12,6 +12,7 @@ import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
 import acting
+import archery
 import effects
 import fxkit as kit
 import motions
@@ -51,8 +52,11 @@ def distance(trip, seconds):
     return 1.0 if trip[0] == "to" else AWAY
 
 
-def edges(homes, widths, heights, lengths):
-    """{actor: how far from the middle it's just out of the picture}, in the wide shot that fits everybody."""
+def edges(homes, widths, heights, lengths, half=None):
+    """{actor: how far from the middle it's just out of the picture}, in the wide shot that fits everybody, or in
+    one that shows `half` a width."""
+    if half:
+        return {n: half * 1.15 + max(widths[n], 0.8 * lengths[n]) / 2 for n in homes}
     reach = max(abs(homes[n].x) + widths[n] / 2 for n in homes)
     tall = max(heights.values()) - shots.AIM.z
     far = max(shots.MIN_DISTANCE, reach / (shots.HALF_CROP * shots.FILL), tall / (shots.HALF_VIEW * 0.85))
@@ -76,6 +80,8 @@ def travel(act, acts, homes, widths, edge, frames):
             x[:first - 1] = start
         elif kind == "exit":
             start, goal = now, what * edge[act.name] - home
+        elif what not in homes:  # a giant, far behind the stage: a few steps towards its body
+            start, goal = now, now - acts[what].giant.side * 0.8
         else:
             other = acts[what]
             gap = (widths[act.name] + widths[what]) / 2 + 0.2
@@ -91,7 +97,7 @@ def travel(act, acts, homes, widths, edge, frames):
             way = math.copysign(1, goal - start)
             heading[here] = 85 * way
             a, b = sorted((home + start, home + goal))
-            if kind != "to" and any(a < homes[n].x < b for n in acts if n != act.name):
+            if kind != "to" and any(a < homes[n].x < b for n in homes if n != act.name):
                 y[here] -= 0.9 * np.sin(math.pi * t)  # passes in front of who stands in between
     return x, y, heading
 
@@ -201,6 +207,8 @@ class Scene:
 
     def face(self, act, f):
         """About where an actor's face is."""
+        if act.giant:
+            return act.giant.face(f)
         sits = any(act.parts[i][1] <= f <= act.parts[i][2] for i in act.sits)
         return act.home + act.path[f - 1] + Vector((0, 0, act.stands + self.heights[act.name] * (0.62 if sits else 0.85)))
 
@@ -218,7 +226,7 @@ class Scene:
     def target(self, act, f):
         """(what the actor looks at in a frame, whether the body turns along), or None for the camera."""
         i, action, name = self.doing(act, f)
-        if i in act.trips:
+        if i in act.trips or i in act.plans:
             return None
         to = getattr(action, "to", None)
         if to in self.acts and f < self.acts[to].left():
@@ -236,7 +244,7 @@ class Scene:
             return None
         for other in self.acts.values():
             j, theirs, what = self.doing(other, f)
-            if other is not act and (what in TALKING or theirs == "give" or j in other.trips) and f < other.left():
+            if other is not act and (what in TALKING or theirs == "give" or j in other.trips or j in other.plans) and f < other.left():
                 return self.face(other, f), True
         return None
 
@@ -246,6 +254,9 @@ class Scene:
         if i in act.trips:
             kind, to = act.trips[i]
             return self.face(self.acts[to], f) if kind == "to" else "ahead"
+        if i in act.plans:
+            to = act.plans[i]["to"]
+            return self.face(self.acts[to], f) if to in self.acts else "ahead"
         if name in HANDS_BUSY:
             way = Quaternion((0, 0, 1), act.heading_at(f)) @ Vector((0, -0.45 * self.heights[act.name], 0))
             return act.place(f) + way + Vector((0, 0, act.stands + 0.25 * self.heights[act.name]))
@@ -255,7 +266,7 @@ class Scene:
     def look(self, act):
         """Turns the body a bit and the head further."""
         body, side, up = (np.zeros(self.frames) for _ in range(3))
-        steady = act.swims or act.sits
+        steady = act.swims or act.sits or act.giant
         for f in range(1, self.frames + 1):
             found = self.target(act, f)
             if not found:
@@ -263,7 +274,11 @@ class Scene:
             spot, along = found
             way = spot - self.face(act, f)
             turn = math.degrees(math.atan2(way.x, max(DEPTH, -way.y)))
-            if act.swims:
+            if any(o.giant and (spot - self.face(o, f)).length < 0.01 for o in self.acts.values()):  # up at somebody behind them
+                turn = math.copysign(max(75.0, abs(turn)), way.x)
+            if act.giant:  # only its head, and not away from where it goes
+                turn = max(-25.0, min(25.0, math.degrees(math.atan2(way.x, -way.y)) - act.facing))
+            elif act.swims:
                 turn = max(-25.0, min(25.0, turn - act.facing))
             b = max(-BODY, min(BODY, 0.55 * turn)) if along and not steady else 0.0
             body[f - 1], side[f - 1] = b, max(-NECK, min(NECK, turn - b))
@@ -277,8 +292,8 @@ class Scene:
             for bone, share in necks_of(found[0], found[1]):
                 rig.add(bone, [Quaternion((0, 0, 1), math.radians(s * share)) @ Quaternion((1, 0, 0), math.radians(-u * share)) for s, u in zip(side, up)])
 
-    def reach(self, act, first, last, where, fingers=motions.POINTING):
-        """Stretches out the arm that's on the side of a place; `where(f)` → place. Returns the hand's place, or None."""
+    def reach(self, act, first, last, where, fingers=motions.POINTING, side=0):
+        """Stretches out the arm that's on the side of a place, or on the given `side`; `where(f)` → place. Returns the hand's place, or None."""
         for rig in act.rigs.values():
             arms = arms_of(rig.rig)
             if not arms:
@@ -288,7 +303,7 @@ class Scene:
             weight = weight * weight * (3 - 2 * weight)
             middle = min(self.frames, max(1, (first + last) // 2))
             beside = Quaternion((0, 0, -1), act.heading_at(middle)) @ (where(middle) - act.place(middle))
-            arm = arms.get(1 if beside.x >= 0 else -1) or next(iter(arms.values()))
+            arm = arms.get(side or (1 if beside.x >= 0 else -1)) or next(iter(arms.values()))
             bones = rig.rig.data.bones
             shoulder = rig.inward.inverted() @ bones[arm[0]].head_local * act.holder.scale.x
             length = sum((bones[b].head_local - bones[a].head_local).length for a, b in zip(arm, arm[1:])) or bones[arm[0]].length
@@ -397,6 +412,10 @@ def perform(acts, spots, happenings, heights, head_of, frames, fps, scene):
     for act in acts.values():
         stage.look(act)
     for act in acts.values():
+        if act.archer:
+            archery.lower(act, frames)
+    bows = [archery.simple(stage, act) for act in acts.values() if act.plans and not act.archer]
+    for act in acts.values():
         for action, first, last, _ in act.parts:
             spot, to = None, None
             if motions.named(action) == "point":
@@ -411,12 +430,18 @@ def perform(acts, spots, happenings, heights, head_of, frames, fps, scene):
     for act in acts.values():
         for rig in act.rigs.values():
             rig.write()
-    gifts = [stage.give(act, action, first, last) for act in acts.values() for action, first, last, _ in act.parts if action == "give" and getattr(action, "to", None) in acts]
+    gifts = [stage.give(act, action, first, last) for act in acts.values() for action, first, last, _ in act.parts if action == "give" and getattr(action, "to", None) in acts and not act.giant and not acts[action.to].giant]
     for act in acts.values():
         for rig in act.rigs.values():
             rig.write()
     for hand_over in gifts:
         if hand_over:
             hand_over()
+    for equip in bows:
+        if equip:
+            equip()
+    for act in acts.values():
+        if act.archer:
+            archery.loose(act, act.archer.arrow, act.holder.scale.x, scene, frames)
     scene.frame_set(1)
     return stage

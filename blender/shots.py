@@ -121,7 +121,7 @@ def film(scene, number, first, last, view, move, frame, follow, focus):
     data.dof.use_dof = True
     d = frame["distance"]
     # the blur of something far away is lens² / (f-number × distance)
-    data.dof.aperture_fstop = max(0.1, (frame["lens"] / 1000) ** 2 / (d * BLUR[view] / 1000 * SENSOR / 1000))
+    data.dof.aperture_fstop = max(0.1, (frame["lens"] / 1000) ** 2 / (d * frame.get("blur", BLUR[view]) / 1000 * SENSOR / 1000))
     cam.rotation_mode = "QUATERNION"
     for f in range(first, last + 2):  # one more, for the motion blur of the last frame
         t = (f - first) / max(1, last - first)

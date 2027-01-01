@@ -79,6 +79,7 @@ blender/       make_character.py (procedural rigged people and animals), render_
                events.py, objects.py, fxkit.py (rain, fire, explosions, rainbow, objects…),
                interact.py (looking, pointing, giving, coming and going),
                gait.py (steps that match the speed, feet that stay where they are put),
+               giants.py (who is far too big for the stage, and the low camera that shows it),
                faces.py (blinking, a mouth that follows the words, eyes for animals that have none, pupils that look at the story or the camera)
 ```
 
@@ -117,6 +118,15 @@ blender/       make_character.py (procedural rigged people and animals), render_
 - **Interaction.** An action can be aimed: `{ "do": "talk", "to": "Pip" }`, `{ "do": "point", "to": "effect" }`,
   `{ "do": "give", "to": "Pip", "show": "coin" }`. Who has nothing else to do looks at the speaker and at new effects
   (`blender/interact.py`).
+- **Giants.** Somebody far too big for the stage, such as most dinosaurs, keeps the real size and stands behind it among
+  the trees, filmed from close to the ground, so the size next to a person is right (`blender/giants.py`). Trees and cars
+  in its way are left out. It only walks the way it looks. Indoors, in the cave, the sky, the ocean and under water there
+  is no room for that, and everybody is made smaller instead.
+- **Bow and arrow.** `{ "do": "shoot", "to": "Pip" }` (or `"left"` / `"right"`, out of the picture) takes an arrow, draws
+  and shoots; bow, quiver and arrow come by themselves. It needs 4–5 s. The archer stands further back than the others,
+  and the arrow always lands in the ground beside a character, never in one. People with fingers get the full movement,
+  blocky ones and robots a simpler one; animals can't shoot (`blender/archery.py`; the props and the eagle are built by
+  `blender/build_bow.py` and `blender/build_eagle.py`).
 - **Steps and hands.** Whoever walks or runs moves exactly as fast as their steps take them, so feet don't slide; with
   little room the steps get slower and smaller (`blender/gait.py`, `Act.set_out` in `render_scene.py`). Fingers move in
   every movement, and point or hold something when the story says so (`blender/motions.py`).

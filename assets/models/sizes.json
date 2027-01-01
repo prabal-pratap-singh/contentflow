@@ -20,6 +20,7 @@
   "animal/deer": {"height": 1.4},
   "animal/dolphin": {"length": 2.5},
   "animal/donkey": {"height": 1.5},
+  "animal/eagle": {"height": 0.9},
   "animal/flamingo-astronaut": {"height": 1.5},
   "animal/flatfish": {"length": 0.5},
   "animal/flowerhorn": {"length": 0.3},
