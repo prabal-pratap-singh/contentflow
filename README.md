@@ -44,7 +44,9 @@ Requires Node 20+ and ffmpeg/ffprobe (with libass) on PATH.
    field names in `renderer.ts` / `modelGenerators.ts` to match your provider.
 3. Add licensed music to `assets/music/`, and downloaded 3D models to `assets/models/<group>/<kind>.glb`
    (e.g. `assets/models/animal/fox.glb`; the groups are `animal`, `human`, `roblox` and
-   `minecraft`). Models are picked up on the next run.
+   `minecraft`). Models are picked up on the next run. Add the real size of a new model in metres to
+   `assets/models/sizes.json`, e.g. `"animal/fox": { "height": 0.6 }` (`length` for fish, snakes and
+   insects): characters are shown in proportion to each other. Without it the LLM estimates one.
 4. Run a job. It stops at `AWAITING_APPROVAL`, so review the parts in `data/work/<jobId>/`, then
    run `approve <jobId>` to publish. Set `AUTO_PUBLISH=1` once you trust it.
 

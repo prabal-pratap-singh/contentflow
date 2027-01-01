@@ -125,6 +125,7 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
     const actors: SceneActor[] = scene.characters.map((name, i) => ({
       name,
       modelPath: models.get(name)!,
+      size: casting.cast.find((c) => c.character === name)?.size,
       action: scene.actions?.[name] ?? 'idle',
       position: { x: n === 1 ? 0 : -0.35 + (0.7 * i) / (n - 1), z: 0.5 },
     }));

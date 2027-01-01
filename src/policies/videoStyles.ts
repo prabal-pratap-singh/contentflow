@@ -3,7 +3,7 @@
 // The surroundings of each style are built in blender/sets.py, its generated characters in
 // blender/make_character.py.
 
-import type { ModelGroup, VideoStyle } from '../core/types.js';
+import type { ModelGroup, RealSize, VideoStyle } from '../core/types.js';
 
 export const DEFAULT_STYLE: VideoStyle = 'cartoon';
 
@@ -43,6 +43,19 @@ export const BODIES = {
 } as const;
 export type Body = keyof typeof BODIES;
 export const BODY_NAMES = Object.keys(BODIES) as Body[];
+
+/** Bodies measured by their length; the others by their height. */
+const LONG_BODIES: Body[] = ['fish', 'snake', 'bug', 'octopus'];
+
+/**
+ * The real size of a character. `metres` is the LLM's answer, which knows that this one is a baby or a
+ * giant; for a model whose usual size is known, it can't be far off that.
+ */
+export function realSize(metres: number, body: Body, usual?: RealSize): RealSize {
+  if (!usual) return LONG_BODIES.includes(body) ? { length: metres } : { height: metres };
+  const [[dimension, typical]] = Object.entries(usual) as ['height' | 'length', number][];
+  return { [dimension]: Math.min(typical * 2.5, Math.max(typical * 0.4, metres)) } as RealSize;
+}
 
 /** Checks a style someone typed. */
 export function parseStyle(value: string | undefined): VideoStyle {

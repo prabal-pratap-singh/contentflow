@@ -15,21 +15,21 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { config } from '../config.js';
-import type { VideoStyle } from '../core/types.js';
+import type { RealSize, VideoStyle } from '../core/types.js';
 import { BODY_NAMES, parseStyle, type Body } from '../policies/videoStyles.js';
 import { SETTING_NAMES, type SceneSetting, type TimeOfDay } from '../policies/sceneSettings.js';
 import { ffmpeg, hasBinary, hasFilter, run } from '../services/ffmpeg.js';
 import type { SceneSpec } from '../services/renderers/renderer.js';
 
 /** One character per body shape. */
-const CHARACTERS: Record<Body, { kind: string; description: string; colors: string[] }> = {
-  person: { kind: 'teen-girl', description: 'a science-club student in a yellow hoodie', colors: ['#e9c46a', '#264653', '#5a3a22'] },
-  quadruped: { kind: 'fox', description: 'a curious fox', colors: ['#f47128', '#ffffff', '#3a2a20'] },
-  bird: { kind: 'owl', description: 'a wise owl', colors: ['#8a5a34', '#e8cfa6', '#5b3a20'] },
-  fish: { kind: 'clownfish', description: 'a cheerful clownfish', colors: ['#ff7a1a', '#ffffff', '#2b2b2b'] },
-  snake: { kind: 'snake', description: 'a green snake', colors: ['#5aa845', '#e6d84a'] },
-  bug: { kind: 'spider', description: 'a friendly spider', colors: ['#4a3a52', '#c0392b', '#2b2230'] },
-  octopus: { kind: 'octopus', description: 'an orange octopus', colors: ['#ff8a3c', '#ffc48a'] },
+const CHARACTERS: Record<Body, { kind: string; description: string; size: RealSize; colors: string[] }> = {
+  person: { kind: 'teen-girl', size: { height: 1.65 }, description: 'a science-club student in a yellow hoodie', colors: ['#e9c46a', '#264653', '#5a3a22'] },
+  quadruped: { kind: 'fox', size: { height: 0.6 }, description: 'a curious fox', colors: ['#f47128', '#ffffff', '#3a2a20'] },
+  bird: { kind: 'owl', size: { height: 0.4 }, description: 'a wise owl', colors: ['#8a5a34', '#e8cfa6', '#5b3a20'] },
+  fish: { kind: 'clownfish', size: { length: 0.11 }, description: 'a cheerful clownfish', colors: ['#ff7a1a', '#ffffff', '#2b2b2b'] },
+  snake: { kind: 'snake', size: { length: 1.5 }, description: 'a green snake', colors: ['#5aa845', '#e6d84a'] },
+  bug: { kind: 'spider', size: { length: 0.05 }, description: 'a friendly spider', colors: ['#4a3a52', '#c0392b', '#2b2230'] },
+  octopus: { kind: 'octopus', size: { length: 0.6 }, description: 'an orange octopus', colors: ['#ff8a3c', '#ffc48a'] },
 };
 
 interface Case {
@@ -132,8 +132,8 @@ function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: n
     size,
     width: Math.round((size * config.render.masterWidth) / config.render.masterSize / 2) * 2,
     actors: [
-      { name: 'A', modelPath: models.get(`${c.style}-${c.cast[0]}`)!, action: 'walk', position: { x: -0.35, z: 0.5 } },
-      { name: 'B', modelPath: models.get(`${c.style}-${c.cast[1]}`)!, action: 'talk', position: { x: 0.35, z: 0.5 } },
+      { name: 'A', modelPath: models.get(`${c.style}-${c.cast[0]}`)!, size: CHARACTERS[c.cast[0]].size, action: 'walk', position: { x: -0.35, z: 0.5 } },
+      { name: 'B', modelPath: models.get(`${c.style}-${c.cast[1]}`)!, size: CHARACTERS[c.cast[1]].size, action: 'talk', position: { x: 0.35, z: 0.5 } },
     ],
     environment: c.setting,
     setting: c.setting,

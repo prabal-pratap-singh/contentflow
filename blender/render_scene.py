@@ -99,9 +99,8 @@ STAGE_HALF_WIDTH = 2.2  # world units at |x|=1 → stays inside the 9:16 centre 
 actor_objects = []  # every imported object, for the rim light and camera framing
 
 
-SWIMMER_LENGTH, SWIMMER_HEIGHT, SWIMMER_TURN = 2.2, 1.3, 55
+SWIMMER_HEIGHT, SWIMMER_TURN = 1.3, 55
 FLAT_TILT = 50  # rays: show their back instead of their edge
-MAX_WIDTH = 2.6
 swimmers = set()  # holders of actors that swim
 
 
@@ -126,10 +125,8 @@ def import_actor(actor):
         if o.parent is None:
             o.parent = holder
     actions = [a for a in bpy.data.actions if a not in actions_before]
-    # normalise height to ~2 units, with the feet on the ground wherever the model's origin is
     # Measure the rest pose: the importer leaves some clip playing, and a grazing or crouching
     # pose would make the same model come out bigger in one scene than in the next.
-    ground = 0.0
     rigs = [o.data for o in new if o.type == "ARMATURE"]
     for r in rigs:
         r.pose_position = "REST"
@@ -141,28 +138,49 @@ def import_actor(actor):
             pts += [e.matrix_world @ Vector(c) for c in e.bound_box]
     for r in rigs:
         r.pose_position = "POSE"
-    if pts:
-        low, high = min(p.z for p in pts), max(p.z for p in pts)
-        if is_swimmer(actions):
-            # fish are long rather than tall, and hang in the water instead of standing
-            swimmers.add(holder)
-            size = sorted(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(2))
-            length = max(size[1], high - low)
-            scale = SWIMMER_LENGTH / max(length, 1e-3)
-            if high - low < 0.35 * size[0]:
-                holder.rotation_mode = "ZYX"  # turn first, then tilt towards the camera
-                holder.rotation_euler.x = math.radians(FLAT_TILT)
-            ground = SWIMMER_HEIGHT - (low + high) / 2 * scale
-            # half turned, towards the middle: a fish seen head-on is hard to recognise
-            holder.rotation_euler.z = math.radians(-SWIMMER_TURN if actor["position"]["x"] > 0 else SWIMMER_TURN)
-        else:
-            # low, wide ones (a spider) are limited by their width instead
-            wide = max(p.x for p in pts) - min(p.x for p in pts)
-            scale = min(2.0 / max(high - low, 1e-3), MAX_WIDTH / max(wide, 1e-3))
-            ground = -low * scale
+    low, high = (f((p.z for p in pts), default=d) for f, d in ((min, 0.0), (max, 1.0)))
+    flat = sorted(max((p[k] for p in pts), default=1.0) - min((p[k] for p in pts), default=0.0) for k in range(2))
+    holder.location = (actor["position"]["x"] * STAGE_HALF_WIDTH, actor["position"]["z"] * 2.0, 0)
+    if is_swimmer(actions):
+        swimmers.add(holder)
+        if high - low < 0.35 * flat[0]:
+            holder.rotation_mode = "ZYX"  # turn first, then tilt towards the camera
+            holder.rotation_euler.x = math.radians(FLAT_TILT)
+        # half turned, towards the middle: a fish seen head-on is hard to recognise
+        holder.rotation_euler.z = math.radians(-SWIMMER_TURN if actor["position"]["x"] > 0 else SWIMMER_TURN)
+    return holder, new, actions, (low, high, flat[1])
+
+
+ADULT = 1.75  # metres
+PER_METRE = 2.0 / ADULT  # the sets are built for people 2 units tall
+SMALLEST, CLOSE_UP, LARGEST = 0.35, 1.7, 3.4 if in_room else 4.5
+
+
+def resize(cast):
+    """Scales the actors to their real sizes, so they're in proportion to each other.
+
+    What fills the picture is an actor's extent: its height, or for long ones a bit less than
+    their length. If even the biggest is small (a fox on its own) all are enlarged together, as
+    in a close-up, and if it's huge (a T-rex) all are made smaller. The one exception to real
+    proportions: nobody gets smaller than SMALLEST, or a bee next to a person couldn't be seen."""
+    sizes = []
+    for holder, real, (low, high, length) in cast:
+        tall, length = max(high - low, 1e-3), max(length, 1e-3)
+        scale = (real["length"] / max(length, tall) if "length" in real else real.get("height", ADULT) / tall) * PER_METRE
+        extent = max(length, tall) / 1.1 if holder in swimmers else max(tall, length / 1.5)
+        sizes.append((holder, scale, scale * extent, low, high))
+    biggest = max((extent for _, _, extent, _, _ in sizes), default=1.0)
+    largest = min(LARGEST, 3.8) if swimmers else LARGEST  # long ones need room at the sides
+    zoom = min(max(1.0, CLOSE_UP / biggest), largest / biggest)
+    for holder, scale, extent, low, high in sizes:
+        scale *= max(zoom, SMALLEST / extent)
         holder.scale = [scale] * 3
-    holder.location = (actor["position"]["x"] * STAGE_HALF_WIDTH, actor["position"]["z"] * 2.0, ground)
-    return holder, new, actions
+        if holder in swimmers:  # fish hang in the water instead of standing
+            holder.location.z = max(SWIMMER_HEIGHT, (high - low) / 2 * scale + 0.2) - (low + high) / 2 * scale
+        else:  # feet on the ground wherever the model's origin is
+            holder.location.z = -low * scale
+        print(f"size {holder.name} {(high - low) * scale:.2f} high")
+    bpy.context.view_layer.update()
 
 
 # Downloaded models name their clips differently, so each action lists what to look for.
@@ -288,12 +306,14 @@ def spread(cast):
         x += hi - lo + GAP
 
 
-cast, needs_motion = [], []
+cast, needs_motion, measured = [], [], []
 for actor in spec["actors"]:
-    holder, objects, actions = import_actor(actor)
+    holder, objects, actions, measures = import_actor(actor)
+    measured.append((holder, actor.get("size") or {}, measures))
     cast.append((holder, objects))
     if not play_clip([o for o in objects if o.type == "ARMATURE"], actions, actor["action"]):
         needs_motion.append((holder, actor["action"]))
+resize(measured)
 spread(cast)
 for holder, action in needs_motion:  # after spread: this motion starts from the final position
     procedural(holder, action)
@@ -341,6 +361,7 @@ def fit_distance(points, yaws=(0.0,), shifts=(0.0,)):
         for yaw in yaws:
             x = x0 * math.cos(yaw) + y0 * math.sin(yaw)
             y = -x0 * math.sin(yaw) + y0 * math.cos(yaw)
+            need = max(need, (p.z - AIM.z) / (HALF_VIEW * 0.85) - y)  # tall ones: keep the head in
             for s in shifts:
                 need = max(need, abs(x - s) / (HALF_CROP * FILL) - y)
     return min(need, MAX_DISTANCE)

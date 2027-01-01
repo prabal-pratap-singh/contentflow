@@ -1,12 +1,14 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import type { VideoStyle } from '../../core/types.js';
+import type { RealSize, VideoStyle } from '../../core/types.js';
 import type { SceneSetting, TimeOfDay } from '../../policies/sceneSettings.js';
 import { INTERMEDIATE_X264, ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
 
 export interface SceneActor {
   name: string;
   modelPath: string; // local .glb
+  /** Real size: actors are shown in proportion to each other. Missing → an adult's height. */
+  size?: RealSize;
   action: string; // idle | walk | wave | talk | jump | ...
   /** Normalised stage position, x in [-1,1] (left→right), z depth in [0,1]. */
   position: { x: number; z: number };

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, parse } from 'node:path';
-import type { ModelAsset, ModelGroup } from '../core/types.js';
+import type { ModelAsset, ModelGroup, RealSize } from '../core/types.js';
 import { type AssetStore, fileSha256 } from './assetStore.js';
 import { readGlb } from './glb.js';
 
@@ -80,7 +80,8 @@ export class ModelLibrary {
   /**
    * Brings the library in line with a folder of `<group>/<kind>.glb` files, e.g. animal/fox.glb.
    * New files are added; replaced or removed ones stop being cast. A bad file is reported and
-   * skipped. Other names for a model go in aliases.json: { "animal/husky": ["dog"] }.
+   * skipped. Other names for a model go in aliases.json: { "animal/husky": ["dog"] },
+   * and its real size in metres in sizes.json: { "animal/fox": { "height": 0.6 } }.
    * Runs one at a time, because jobs share the library.
    */
   syncFolder(dir: string, log: (msg: string) => void): Promise<void> {
@@ -93,7 +94,8 @@ export class ModelLibrary {
     await this.all();
     const before = JSON.stringify(this.cache);
     const present = new Map<string, string>(); // folderFile → sha256
-    const aliases = await this.readAliases(dir, log);
+    const aliases = await this.readNotes<string[]>(dir, 'aliases.json', log);
+    const sizes = await this.readNotes<RealSize>(dir, 'sizes.json', log);
     for (const style of MODEL_GROUPS) {
       const folder = join(dir, style);
       if (!existsSync(folder)) continue;
@@ -108,6 +110,7 @@ export class ModelLibrary {
           const known = this.cache!.find((m) => m.sha256 === sha256);
           const kind = parse(file).name.toLowerCase().trim();
           const tags = [kind, ...(aliases[`${style}/${kind}`] ?? [])];
+          const size = sizes[`${style}/${kind}`];
           if (known) {
             if (known.folderFile && known.folderFile !== folderFile) {
               if (existsSync(join(dir, known.folderFile))) {
@@ -117,10 +120,10 @@ export class ModelLibrary {
               log(`renamed model ${known.folderFile} to ${folderFile}`);
               Object.assign(known, { style, kind, folderFile });
             }
-            if (known.folderFile) Object.assign(known, { tags, retired: undefined });
+            if (known.folderFile) Object.assign(known, { tags, size, retired: undefined });
             continue;
           }
-          await this.register(path, { style, kind, tags, animations, source: 'library', folderFile });
+          await this.register(path, { style, kind, tags, size, animations, source: 'library', folderFile });
           log(`added model ${folderFile} (clips: ${animations.join(', ') || 'none'})`);
         } catch (e) {
           log(`skipped model ${folderFile}: ${e instanceof Error ? e.message : e}`);
@@ -137,11 +140,12 @@ export class ModelLibrary {
     if (JSON.stringify(this.cache) !== before) await this.store.putJson(INDEX_KEY, this.cache);
   }
 
-  private async readAliases(dir: string, log: (msg: string) => void): Promise<Record<string, string[]>> {
-    const path = join(dir, 'aliases.json');
+  /** A JSON file next to the models that says something about some of them, by "<group>/<kind>". */
+  private async readNotes<T>(dir: string, file: string, log: (msg: string) => void): Promise<Record<string, T>> {
+    const path = join(dir, file);
     if (!existsSync(path)) return {};
     try {
-      return JSON.parse(await readFile(path, 'utf8')) as Record<string, string[]>;
+      return JSON.parse(await readFile(path, 'utf8')) as Record<string, T>;
     } catch (e) {
       log(`ignored ${path}: ${e instanceof Error ? e.message : e}`);
       return {};

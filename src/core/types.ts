@@ -76,6 +76,9 @@ export interface ValidationReport {
 }
 
 // ---------- 3D assets ----------
+/** How big something is in real life, in metres. Long, low animals (fish, snakes, insects) go by length. */
+export type RealSize = { height: number } | { length: number };
+
 export interface ModelAsset {
   id: string;
   /** Library folder. Called `style` because the stored catalogue (models/index.json) does. */
@@ -89,6 +92,8 @@ export interface ModelAsset {
   sha256: string;
   createdAt: string;
   timesUsed: number;
+  /** Real size of a typical one (assets/models/sizes.json). */
+  size?: RealSize;
   /** Set for models picked up from the models folder, e.g. "animal/fox.glb". */
   folderFile?: string;
   /** Its file was replaced or removed: not cast again, but earlier jobs can still render it. */
@@ -98,7 +103,7 @@ export interface ModelAsset {
 export interface CastingPlan {
   style: VideoStyle;
   rationale: string;
-  cast: { character: string; assetId: string; reused: boolean }[];
+  cast: { character: string; assetId: string; reused: boolean; /** Missing on older jobs. */ size?: RealSize }[];
   environment: { description: string; assetId?: string };
 }
 
