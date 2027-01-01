@@ -15,6 +15,8 @@ export interface JsonRequest<T> {
   reasoning?: ReasoningEffort;
   /** Return an error string if the parsed object is invalid; triggers one self-repair round. */
   validate?: (value: T) => string | undefined;
+  /** Mends what can be mended when the corrected answer is still invalid; it is checked once more after that. */
+  repair?: (value: T) => T;
   /** Used by MockLLM in dry-run mode so the whole pipeline runs offline. */
   mock: () => T;
 }
@@ -47,26 +49,31 @@ function logRequestBody(provider: string, task: string, body: unknown) {
 
 /**
  * Asks the model for JSON. If the reply is not valid JSON, or fails `req.validate`,
- * the model is told what was wrong and gets one more try.
+ * the model is told what was wrong and gets one more try. If that isn't right either, `req.repair` may mend it.
  * Shared by every real LLM below, so they only need to know how to send a chat request.
  */
-async function askForJson<T>(req: JsonRequest<T>, sendChat: SendChat): Promise<T> {
+export async function askForJson<T>(req: JsonRequest<T>, sendChat: SendChat): Promise<T> {
   const system = `${req.system}\n\nRespond with a single JSON value only. No prose, no markdown fences.`;
   const messages: Message[] = [{ role: 'user', content: req.prompt }];
+  let problem: string | undefined;
   for (let round = 0; round < 2; round++) {
     const text = await sendChat(system, messages, req as JsonRequest<unknown>);
-    let problem: string | undefined;
+    problem = undefined;
     let value: T | undefined;
     try {
       value = extractJson(text) as T;
       problem = req.validate?.(value);
+      if (problem && round && req.repair) {
+        value = req.repair(value);
+        problem = req.validate?.(value);
+      }
     } catch (e) {
       problem = `invalid JSON: ${e}`;
     }
     if (!problem) return value as T;
     messages.push({ role: 'assistant', content: text }, { role: 'user', content: `That output is invalid: ${problem}. Return corrected JSON only.` });
   }
-  throw new Error(`[${req.task}] model could not produce valid JSON`);
+  throw new Error(`[${req.task}] model could not produce valid JSON: ${problem}`);
 }
 
 export class AnthropicLLM implements LLM {

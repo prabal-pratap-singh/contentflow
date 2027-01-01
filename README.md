@@ -54,7 +54,7 @@ Requires Node 20+ and ffmpeg/ffprobe (with libass) on PATH.
 
 ```
 run --topic "..." [--style cartoon|roblox|minecraft] [--duration 45] [--platforms instagram,youtube]
-status <jobId>    list <jobs>    approve <jobId>    retry <jobId>    resume <jobId>    models [group]
+status <jobId>    list <jobs>    approve <jobId>    retry <jobId>    resume <jobId>    models [group]    wishes
 import-model <file.glb> --group animal --kind fox [--tags "red,forest"]
 ```
 
@@ -111,7 +111,9 @@ blender/       make_character.py (procedural rigged people and animals), render_
   sun-rays, portal, electricity, smoke-puff); and splash, sound-waves or a shower of any object. Their names and what the script-writer reads are in `src/policies/effects.ts`; how they're built
   in `blender/effects.py`, `weather.py` and `events.py`, the 24 objects in `objects.py`, and the tools for glows, glass and particles
   in `fxkit.py`. Weather also changes the light of the whole set. A close-up in which an effect would be out of view
-  becomes a wide shot.
+  becomes a wide shot. When a script asks for an effect that doesn't exist, the model gets one chance to correct it; after
+  that the closest one is used, or none, and the video goes on (`src/policies/effectRepair.ts`). `wishes` lists what was
+  asked for and is missing, the most wanted first (`data/effect-wishes.json`).
 - **Interaction.** An action can be aimed: `{ "do": "talk", "to": "Pip" }`, `{ "do": "point", "to": "effect" }`,
   `{ "do": "give", "to": "Pip", "show": "coin" }`. Who has nothing else to do looks at the speaker and at new effects
   (`blender/interact.py`).

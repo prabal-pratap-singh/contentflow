@@ -2,9 +2,11 @@ import type { Agent, AgentContext } from '../core/agent.js';
 import type { ContentBrief, SceneEffect, Script } from '../core/types.js';
 import { CONTENT_POLICY } from '../policies/platformGuidelines.js';
 import { VIDEO_STYLES } from '../policies/videoStyles.js';
+import { repairEffects, wishesIn, type Wish } from '../policies/effectRepair.js';
 import { EFFECTS, MAX_EFFECTS, MAX_LABEL, SHAPES, effectsProblem } from '../policies/effects.js';
 import { targetsProblem } from '../policies/continuity.js';
 import { SCENE_SETTINGS, SETTING_NAMES, TIMES_OF_DAY } from '../policies/sceneSettings.js';
+import { WishList } from '../services/wishList.js';
 import { listMusicChoices, type GenreMoods } from '../services/musicLibrary.js';
 
 interface Input {
@@ -119,15 +121,27 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       `\nReturn JSON matching:\n${schema(withMusic)}`,
     ].filter(Boolean).join('\n');
 
+    const wishes = new Map<string, Wish>(); // of every answer, also of one that is corrected later
     const draft = await ctx.llm.json<Omit<Script, 'version'>>({
       task: 'script.write',
       system: SYSTEM,
       prompt,
       maxTokens: 8000,
       reasoning: 'medium',
-      validate: (s) => validateScript(s, brief) ?? validateMusic(s, musicChoices),
+      validate: (s) => {
+        for (const w of wishesIn(s?.scenes)) wishes.set(`${w.kind} ${w.name}`, w);
+        return validateScript(s, brief) ?? validateMusic(s, musicChoices);
+      },
+      // one effect that doesn't exist isn't worth losing the script
+      repair: (s) => {
+        if (!Array.isArray(s?.scenes)) return s;
+        const fixed = s.scenes.map(repairEffects);
+        const changes = fixed.flatMap((f) => f.changes);
+        if (changes.length) ctx.log(`effects adjusted: ${changes.join('; ')}`);
+        return { ...s, scenes: fixed.map((f) => f.scene) };
+      },
       mock: () => mockScript(brief, version, musicChoices),
-    });
+    }).finally(() => rememberWishes([...wishes.values()], ctx));
     const script: Script = { ...draft, version };
     ctx.log(`script v${version} written`, {
       scenes: script.scenes.length,
@@ -135,6 +149,17 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       music: script.music ? `${script.music.genre}/${script.music.mood}` : 'none',
     });
     return script;
+  }
+}
+
+/** Keeps what doesn't exist yet for `contentflow wishes`. A list that can't be written must not stop a video. */
+function rememberWishes(wishes: Wish[], ctx: AgentContext) {
+  if (!wishes.length) return;
+  ctx.log(`asked for what doesn't exist yet: ${wishes.map((w) => w.name).join(', ')}`);
+  try {
+    new WishList(ctx.config.dataDir).add(wishes, ctx.job);
+  } catch (e) {
+    ctx.log(`could not save the wish list: ${e}`);
   }
 }
 

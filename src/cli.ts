@@ -4,6 +4,7 @@ import { buildHarness } from './app.js';
 import type { ContentBrief, Job, ModelGroup, Platform } from './core/types.js';
 import { fileSha256 } from './services/assetStore.js';
 import { readGlb } from './services/glb.js';
+import { WishList } from './services/wishList.js';
 import { MODEL_GROUPS } from './services/modelLibrary.js';
 import { parseStyle } from './policies/videoStyles.js';
 
@@ -19,6 +20,7 @@ const HELP = `contentflow — multi-agent short-form video pipeline
   retry <jobId>         re-run a FAILED job from the stage that failed
   resume <jobId>        continue a job interrupted mid-run
   models [group]        list the reusable 3D model library (animal, human, roblox, minecraft)
+  wishes                effects and objects that scripts asked for and that don't exist yet
   import-model <file.glb> --group animal --kind fox [--tags "red,forest"]
                         add a downloaded model; videos use it for characters of that kind
 
@@ -98,6 +100,14 @@ async function main() {
         console.log(`${m.style.padEnd(10)} ${m.kind.padEnd(16)} used ${String(m.timesUsed).padStart(3)}x  ${m.source.padEnd(10)} ${m.uri}`);
       }
       break;
+    case 'wishes': {
+      const wishes = new WishList(config.dataDir).all();
+      if (!wishes.length) console.log('no wishes yet: scripts only asked for effects that exist');
+      for (const w of wishes) {
+        console.log(`${String(w.videos.length).padStart(3)} video(s)  ${w.kind.padEnd(7)} ${w.name.padEnd(20)} ${(w.instead ? `closest: ${w.instead}` : 'nothing like it').padEnd(26)} last: ${w.videos.at(-1)!.topic}`);
+      }
+      break;
+    }
     case 'import-model': {
       const file = rest[0];
       if (!file || file.startsWith('--')) throw new Error('usage: import-model <file.glb> --group animal --kind fox [--tags "red,forest"]');
