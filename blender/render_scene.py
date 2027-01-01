@@ -88,6 +88,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import acting  # noqa: E402
 import effects  # noqa: E402
 import faces  # noqa: E402
+import fxkit  # noqa: E402
 import gait  # noqa: E402
 import interact  # noqa: E402
 import motions  # noqa: E402
@@ -590,6 +591,7 @@ def spread(cast):
 
 cast, measured, acts, widths = [], [], {}, {}
 happenings = effects.timed(spec.get("effects"), frames, fps)
+fxkit.begin(scene, frames, fps)
 for actor in spec["actors"]:
     holder, objects, actions, measures = import_actor(actor)
     measured.append((holder, actor.get("size") or {}, measures))
@@ -769,6 +771,7 @@ for number, (shot, first, last) in enumerate(planned):
         face = what["at"] - Vector((0, 0.35 * what["head_size"], 0))
         shots.film(scene, number, first, last, view, move, shots.near(view, what, in_the_way(star, first, last)), star.walked, lambda f: face + star.walked(f))
 faces.look(everybody, stage, scene, frames, fps)
+fxkit.shake_cameras(scene)
 scene.frame_set(1)
 
 # Blender's default shadow maps are finer than the picture can show

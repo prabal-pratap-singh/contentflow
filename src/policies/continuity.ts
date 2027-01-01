@@ -1,5 +1,5 @@
 import type { Scene, SceneAction, SceneEffect, Script, Shot } from '../core/types.js';
-import { SHAPES } from './effects.js';
+import { LASTING, SHAPES } from './effects.js';
 import { actionListOf, shotsOf } from './shots.js';
 
 /** How scenes follow each other, and what characters do with each other. Worked out from the script alone. */
@@ -21,7 +21,7 @@ export interface StagedScene {
   /** The same for every scene in the same surroundings, so that they look the same. */
   place: string;
   shots: Shot[];
-  /** Rain or a rainbow that was there already. */
+  /** Rain, a rainbow, a fire… that was there already. */
   lasting: SceneEffect[];
 }
 
@@ -75,7 +75,7 @@ export function stage(script: Script): Map<string, StagedScene> {
 
     const own = new Set((scene.effects ?? []).map((e) => e.effect));
     const lasting = !samePlace ? [] : [...before!.staged.lasting, ...(before!.scene.effects ?? [])]
-      .filter((e) => (e.effect === 'rain' || e.effect === 'rainbow') && !e.until && !own.has(e.effect))
+      .filter((e) => LASTING.includes(e.effect) && !e.until && !own.has(e.effect))
       .filter((e, i, all) => all.findIndex((x) => x.effect === e.effect) === i);
 
     const staged: StagedScene = { order, actions, enter, place: `${script.title}:${placeOf(scene)}`, shots, lasting };

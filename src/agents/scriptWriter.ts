@@ -36,10 +36,12 @@ Rules:
 - Connect the scenes: each one follows from what happened before, with one goal or question running through the video.
   To go somewhere else, end the scene with { "do": "walk", "to": "right" }: the character leaves and walks into the next
   scene from the other side by itself. Stay in one setting for at least two scenes unless the story moves, and give the
-  characters a reason to move. Rain and rainbows last as long as the place stays the same.
+  characters a reason to move. Weather, a fire, a rainbow, a volcano or a tornado last as long as the place stays the same.
 - Show what the narration is about with effects from the list below, 0–${MAX_EFFECTS} per scene and in most scenes at least one.
   Each starts "at" the word that names it, so the viewer sees it when they hear it. Introduce an object before a
-  light-beam, arrow or sparkles that belong to it. Effects above the characters are only seen in a wide shot.
+  light-beam, arrow or sparkles that belong to it. Weather, light and fire set the mood: use them when the story
+  has them, and let the characters react, for example look up, point at it or run. Big events (explosion, volcano,
+  tornado, meteor, earthquake) only when the narration is about them, at most one per scene, on the word that names them. Effects above the characters are only seen in a wide shot.
 - "visual" describes only what the characters, setting, actions and effects of the scene can show. Nothing else
   appears on screen, so don't promise more.
 - Film each scene in 1–3 shots of at least 2 s. "wide" shows everybody, "medium" one character from the waist up,

@@ -13,6 +13,7 @@ from mathutils import Matrix, Quaternion, Vector
 
 import acting
 import effects
+import fxkit as kit
 import motions
 import shots
 
@@ -376,7 +377,8 @@ class Scene:
                 b = taken(f) if t > 0 else Vector()
                 path.append(a * (1 - t) + b * t + Vector((0, -0.05, size * (from_ * (1 - t) + to * t) + 0.1 * math.sin(math.pi * t))))
             path = np.array(path)
-            root = effects.grouped("gift", show)
+            kit.first = first
+            root = kit.grouped("gift", show)
             e = {"first": first, "last": self.frames}
             shown = np.maximum(effects.presence(e, self.frames, self.fps) * size, 1e-4)
             effects.curves(root, self.frames, {**{("location", k): path[:, k] for k in range(3)}, **{("scale", k): shown for k in range(3)}})

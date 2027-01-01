@@ -1,11 +1,13 @@
 """
-What happens in a scene besides the actions of the characters: rain, a rainbow, a light beam, sparkles, an
-arrow, a question mark, an object that grows in the air, a floating picture.
+What happens in a scene besides the actions of the characters: a rainbow, a light beam, sparkles, an arrow, a
+question mark, an object that grows in the air, a floating picture, the weather (weather.py) and big events such as
+an explosion or a tornado (events.py).
 
     effects = [{"effect": "object", "show": "raindrop", "start": 1.2, "end": 4.0, "on": "center"}, …]
 
 The names must match src/policies/effects.ts. Everything is placed inside the view of the wide shot that is
-closest to the actors, so it's seen whatever the camera does, and faces the camera (-Y).
+closest to the actors, so it's seen whatever the camera does, and faces the camera (-Y). The objects themselves
+are in objects.py; what everything is made with is in fxkit.py.
 """
 import math
 import random
@@ -15,19 +17,20 @@ import numpy as np
 from mathutils import Vector
 
 import acting
+import events
+import fxkit as kit
 import sets
 import shots
+import weather
+from objects import SHAPES  # noqa: F401 (interact.py uses them too)
 
 POP = 0.45  # seconds in which something appears
 GROW = 1.1  # seconds in which a beam or a rainbow crosses the picture
-RAINBOW = ("#ff5c5c", "#ff9f45", "#ffe14d", "#5fd46a", "#4fa8ff", "#9a6bff")
 OPEN_SKY = ("meadow", "riverbank", "lake", "ocean", "beach", "sky", "desert", "snow", "farm", "park", "alien-planet")
-ROOFED = ("underwater", "cave", "indoor-room", "kitchen", "bedroom", "office", "space", "spaceship")
-OVERHEAD = ("object", "picture", "light-beam", "rainbow", "question-mark", "arrow")  # not in the picture in a near shot
+OVERHEAD = ("object", "picture", "light-beam", "rainbow", "question-mark", "arrow", "lightning", "shooting-star",
+            "explosion", "fireworks", "volcano", "meteor", "tornado", "aurora", "portal", "sun-rays")  # not in the picture in a near shot
 SLOTS = {"left": -1, "center": 0, "right": 1}
 DEPTH = 1.6  # just behind the actors, who stand at y = 1
-
-_glow = 0.3  # how much things shine by themselves; less where the camera's exposure is high
 
 
 def timed(wanted, frames, fps):
@@ -73,220 +76,6 @@ def in_view(planned, happenings, near, fps):
     return out
 
 
-# ---- materials and shapes ----------------------------------------------------
-def paint(name, color, rough=0.35, alpha=1.0, glow=1.0, metallic=0.0):
-    return sets.material(f"fx_{name}", color, rough=rough, emission=color, strength=_glow * glow, alpha=alpha, metallic=metallic)
-
-
-def flat(name, outline, mat, thick=0.3, y=0.0):
-    """A plate in the shape of an outline [(x, z), …], facing the camera; made of blocks in the blocky styles."""
-    if sets._style != "cartoon":
-        n = 13
-        step = 2.0 / n
-        cells = [(-1 + step * (i + 0.5), -1 + step * (j + 0.5)) for i in range(n) for j in range(n)]
-        return sets.boxes(name, [((x, 0, z), (step, thick, step)) for x, z in cells if inside(x, z, outline)], mat, (0, y, 0))
-    curve = bpy.data.curves.new(name, "CURVE")
-    curve.dimensions, curve.fill_mode = "2D", "BOTH"
-    curve.extrude, curve.bevel_depth, curve.bevel_resolution = thick / 2 - 0.05, 0.05, 2
-    line = curve.splines.new("POLY")
-    line.points.add(len(outline) - 1)
-    for point, (x, z) in zip(line.points, outline):
-        point.co = (x * 0.95, z * 0.95, 0, 1)
-    line.use_cyclic_u = True
-    return link(name, curve, mat, (0, y, 0), (math.radians(90), 0, 0))
-
-
-def link(name, data, mat, location=(0, 0, 0), rotation=(0, 0, 0)):
-    o = bpy.data.objects.new(name, data)
-    bpy.context.scene.collection.objects.link(o)
-    o.location, o.rotation_euler = location, rotation
-    if mat:
-        data.materials.append(mat)
-    return o
-
-
-def inside(x, z, outline):
-    """Whether a point lies within an outline (even-odd rule)."""
-    hit = False
-    for (x0, z0), (x1, z1) in zip(outline, outline[1:] + outline[:1]):
-        if (z0 > z) != (z1 > z) and x < (x1 - x0) * (z - z0) / (z1 - z0) + x0:
-            hit = not hit
-    return hit
-
-
-def ring(count, radius, phase=0.0):
-    """Points on a circle; `radius` may be a function of the point's number."""
-    at = radius if callable(radius) else lambda _: radius
-    return [(at(i) * math.cos(math.tau * i / count + phase), at(i) * math.sin(math.tau * i / count + phase)) for i in range(count)]
-
-
-def text(name, body, mat, size, location=(0, 0, 0), thick=0.06, width=None):
-    """Letters that face the camera, centred on `location`, no wider than `width`."""
-    curve = bpy.data.curves.new(name, "FONT")
-    curve.body, curve.size = body, size
-    curve.align_x, curve.align_y = "CENTER", "CENTER"
-    curve.extrude, curve.bevel_depth, curve.offset = thick, thick * 0.3, 0.012 * size
-    o = link(name, curve, mat, location, (math.radians(90), 0, 0))
-    bpy.context.view_layer.update()
-    if width and o.dimensions.x > width:
-        o.scale = [width / o.dimensions.x] * 3
-    return o
-
-
-def tube(name, points, mat, radius):
-    """A round line through points; its visible length can be animated (`drawn`)."""
-    curve = bpy.data.curves.new(name, "CURVE")
-    curve.dimensions, curve.bevel_depth = "3D", radius
-    curve.bevel_resolution = 0 if sets._style != "cartoon" else 4
-    curve.use_fill_caps = True
-    line = curve.splines.new("POLY")
-    line.points.add(len(points) - 1)
-    for point, p in zip(line.points, points):
-        point.co = (*p, 1)
-    return link(name, curve, mat)
-
-
-STAR = [((1.0 if i % 2 == 0 else 0.48) * math.sin(math.tau * i / 10), (1.0 if i % 2 == 0 else 0.48) * math.cos(math.tau * i / 10)) for i in range(10)]
-HEART = [(math.sin(t) ** 3, (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t) + 2) / 16)
-         for t in (math.tau * i / 48 for i in range(48))]
-BOLT = [(0.15, 1.0), (-0.6, -0.12), (-0.08, -0.12), (-0.3, -1.0), (0.6, 0.22), (0.08, 0.22), (0.5, 1.0)]
-LEAF = [(0.58 * math.sin(math.pi * t) * (1 if side > 0 else -1), -0.85 + 1.85 * t) for side, ts in ((1, range(0, 16)), (-1, range(16, 0, -1))) for t in (k / 16 for k in ts)]
-
-
-def drop(tip=1.0, belly=0.68, count=40):
-    """A drop: round below, pointed at the top."""
-    return [(belly * math.sin(t) * (math.sin(t / 2) ** 1.4 if t <= math.pi else math.sin((math.tau - t) / 2) ** 1.4), tip * math.cos(t)) for t in (math.tau * i / count for i in range(count))]
-
-
-def raindrop():
-    flat("drop", drop(), paint("water", "#3fa9f5", rough=0.12), 0.5)
-    sets.sphere("drop_shine", (-0.24, -0.27, -0.42), (0.1, 0.05, 0.2), paint("shine", "#ffffff", glow=2))
-
-
-def sun():
-    sets.sphere("sun", (0, 0, 0), (0.6, 0.6, 0.6), paint("sun", "#ffc928", glow=3), 32)
-    ray = paint("ray", "#ffa51f", glow=2.5)
-    for i, (x, z) in enumerate(ring(10, 0.86)):
-        o = sets.cone("sun_ray", (x, 0, z), (0.13, 0.13, 0.28), ray)
-        o.rotation_euler = (0, math.pi / 2 - math.tau * i / 10, 0)
-
-
-def moon():
-    arc = [(0.95 * math.cos(a) - 0.0, 0.95 * math.sin(a)) for a in (math.radians(60 + 240 * i / 30) for i in range(31))]
-    hollow = [(0.42 + 0.823 * math.cos(a), 0.823 * math.sin(a)) for a in (math.radians(266 - 172 * i / 24) for i in range(25))]
-    flat("moon", arc + hollow, paint("moon", "#ffe9a3", glow=2), 0.35)
-
-
-def planet():
-    sets.sphere("planet", (0, 0, 0), (0.7, 0.7, 0.7), paint("sea", "#2f8fe0"), 32)
-    land = paint("land", "#58b84c")
-    for x, z, w, h in ((-0.25, 0.28, 0.3, 0.22), (0.24, -0.1, 0.22, 0.3), (-0.2, -0.38, 0.17, 0.14)):
-        y = -math.sqrt(max(0.0, 0.49 - x * x - z * z))
-        sets.sphere("land", (x, y + 0.03, z), (w, 0.1, h), land)
-
-
-def star():
-    flat("star", STAR, paint("star", "#ffd02e", glow=2), 0.34)
-
-
-def heart():
-    flat("heart", HEART, paint("heart", "#f4465f"), 0.42)
-
-
-def cloud():
-    white = paint("cloud", "#ffffff", rough=0.9)
-    for x, z, r in ((0, 0.12, 0.5), (-0.5, -0.1, 0.36), (0.5, -0.08, 0.4), (0, -0.2, 0.36)):
-        sets.sphere("cloud", (x, 0, z), (r, r * 0.8, r), white, 24)
-
-
-def lightning():
-    flat("bolt", BOLT, paint("bolt", "#ffd21f", glow=3), 0.3)
-
-
-def flame():
-    for k, (color, size) in enumerate((("#ff5a1f", 1.0), ("#ff9d1f", 0.68), ("#ffe45c", 0.4))):
-        o = flat("flame", drop(belly=0.72), paint(f"flame{k}", color, glow=2.5), 0.3, y=-0.13 * k)
-        o.scale = (size, size, size)
-        o.location.z = -0.9 * (1 - size)
-
-
-def snowflake():
-    ice = paint("ice", "#bfe6ff", glow=1.5)
-    for k in range(3):
-        arms = [((0, 0, 0), (0.13, 0.16, 1.9))]
-        arms += [((0, 0, side * 0.62), (0.5, 0.15, 0.11)) for side in (-1, 1)]
-        arms += [((0, 0, side * 0.36), (0.34, 0.15, 0.1)) for side in (-1, 1)]
-        sets.boxes("snowflake", arms, ice).rotation_euler = (0, math.pi * k / 3, 0)
-
-
-def leaf():
-    flat("leaf", LEAF, paint("leaf", "#58b53c"), 0.16)
-    sets.cube("leaf_vein", (0, -0.1, -0.12), (0.06, 0.06, 1.55), paint("vein", "#3c8a2a"))
-
-
-def egg():
-    shell = paint("egg", "#fff1d6")
-    o = sets.sphere("egg", (0, 0, 0), (0.68, 0.68, 0.92), shell, 32)
-    if sets._style != "minecraft":
-        for v in o.data.vertices:  # narrower at the top
-            v.co.x *= 1 - 0.18 * v.co.z
-            v.co.y *= 1 - 0.18 * v.co.z
-
-
-def coin():
-    gold, dark = paint("gold", "#ffc933", rough=0.25, metallic=0.3), paint("gold_dark", "#dd9a17", rough=0.3, metallic=0.3)
-    for name, r, thick, mat in (("coin", 0.9, 0.2, dark), ("coin_face", 0.74, 0.26, gold)):
-        flat(name, ring(40, r), mat, thick)
-    o = flat("coin_star", STAR, dark, 0.14, y=-0.14)
-    o.scale = (0.45, 0.45, 0.45)
-
-
-def light_bulb():
-    sets.sphere("bulb", (0, 0, 0.25), (0.6, 0.6, 0.62), paint("bulb", "#ffe36b", glow=4), 32)
-    metal = paint("metal", "#8c939c", rough=0.3)
-    for z, r in ((-0.42, 0.34), (-0.56, 0.31), (-0.7, 0.28)):
-        sets.cylinder("bulb_base", (0, 0, z), (r, r, 0.13), metal, verts=24)
-
-
-def crystal():
-    for k, (x, h, lean) in enumerate(((0, 1.0, 0), (-0.42, 0.62, 20), (0.42, 0.7, -18))):
-        mat = paint(f"crystal{k}", ("#a56bff", "#7d5cf0", "#c48bff")[k], rough=0.12, glow=1.6)
-        outline = [(0, h), (0.3 * h + 0.02, 0.55 * h), (0.28 * h, -0.9), (-0.28 * h, -0.9), (-0.3 * h - 0.02, 0.55 * h)]
-        o = flat("crystal", outline, mat, 0.34 - 0.05 * k, y=-0.05 * k)
-        o.location.x = x
-        o.rotation_euler.y = math.radians(-lean)
-
-
-def magnifying_glass():
-    steel, grip = paint("steel", "#4b5563"), paint("grip", "#e2574c")
-    outer = [(x - 0.2, z + 0.24) for x, z in ring(36, 0.66)]
-    flat("rim", outer, steel, 0.2)
-    flat("lens", [(x - 0.2, z + 0.24) for x, z in ring(36, 0.52)], paint("lens", "#bfe9ff", rough=0.08, glow=1.5), 0.27)
-    o = sets.cube("grip", (0.56, 0, -0.56), (0.22, 0.22, 0.85), grip)
-    o.rotation_euler.y = math.radians(-45)
-
-
-SHAPES = {
-    "raindrop": raindrop, "sun": sun, "moon": moon, "planet": planet, "star": star, "heart": heart, "cloud": cloud,
-    "lightning": lightning, "flame": flame, "snowflake": snowflake, "leaf": leaf, "egg": egg, "coin": coin,
-    "light-bulb": light_bulb, "crystal": crystal, "magnifying-glass": magnifying_glass,
-}
-
-
-def grouped(name, make):
-    """Runs `make` and hangs everything it creates on one empty object."""
-    before = set(bpy.data.objects)
-    make()
-    new = [o for o in bpy.data.objects if o not in before]
-    root = bpy.data.objects.new(f"fx_{name}", None)
-    bpy.context.scene.collection.objects.link(root)
-    for o in new:
-        if o.parent is None:
-            o.parent = root
-        o.visible_shadow = False
-    return root
-
-
 # ---- movement ------------------------------------------------------------------
 def presence(e, frames, fps):
     """0 before and after the effect, 1 during it; it appears with a small bounce."""
@@ -318,27 +107,59 @@ def hide_outside(root, e, frames):
             o.animation_data_create().action = action
 
 
-def place(root, e, frames, fps, spot, size, lift=0.05, swing=0.0, follow=None):
-    """Lets something appear at a spot and float there, swinging a bit; `follow(f)` moves it along."""
+def seen_by_itself(o):
+    """Whether it already has its times."""
+    data = o.animation_data
+    return bool(data and data.action and any(c.data_path == "hide_render" for c in data.action.fcurves))
+
+
+def place(root, e, frames, fps, spot, size, lift=0.05, swing=0.0, follow=None, bounce=False, flip=False):
+    """Lets something appear at a spot and float there, swinging a bit; `follow(f)` moves it along. It can `bounce`
+    instead of floating, and `flip` around when it appears."""
     t = np.arange(frames) / fps
     path = np.array([follow(f) for f in range(1, frames + 1)]) if follow else np.zeros((frames, 3))
     shown = presence(e, frames, fps) * size
+    since = np.maximum(kit.since(), 0)
+    turn = swing * np.sin(since * 1.3)
+    if flip:
+        turn = turn - 1.5 * math.pi * np.exp(-since * 5) * np.cos(since * 3)
+    up = lift * np.sin(t * 2.2)
+    flat_, tall = np.ones(frames), np.ones(frames)
+    if bounce:  # quick at the bottom and slow at the top, and it gives way when it lands
+        wave = np.abs(np.sin(since * 4.2))
+        up = lift * (2 * wave - 1)
+        press = np.clip(1 - wave / 0.35, 0, 1) ** 2
+        flat_, tall = 1 + 0.12 * press, 1 - 0.16 * press
     curves(root, frames, {
         ("location", 0): spot[0] + path[:, 0],
         ("location", 1): spot[1] + path[:, 1],
-        ("location", 2): spot[2] + path[:, 2] + lift * np.sin(t * 2.2),
-        ("rotation_euler", 2): swing * np.sin(t * 1.3),
-        **{("scale", k): np.maximum(shown, 1e-4) for k in range(3)},
+        ("location", 2): spot[2] + path[:, 2] + up,
+        ("rotation_euler", 2): turn,
+        **{("scale", k): np.maximum(shown * (tall if k == 2 else flat_), 1e-4) for k in range(3)},
     })
     hide_outside(root, e, frames)
 
 
-def drawn(o, e, frames, fps, delay=0.0, seconds=GROW):
-    """Lets a tube grow from its beginning to its end."""
-    f = np.arange(1, frames + 1)
-    t = np.clip(((f - e["first"]) / fps - delay) / seconds, 0, 1)
-    gone = np.clip((e["last"] - f) / (0.25 * fps), 0, 1) if e["last"] < frames else 1.0
-    curves(o.data, frames, {("bevel_factor_end", -1): np.maximum(t * t * (3 - 2 * t) * gone, 0.0)})
+def burst(e, centre, radius, color="#ffe9a0"):
+    """What a thing looks like in the moment in which it appears: a ring of light and sparks that fly off."""
+    if e.get("already"):
+        return
+    start = (e["first"] - 1) / kit.fps
+    age = np.clip((kit.seconds() - start) / 0.55, 0, 1)
+    age[kit.seconds() < start] = 1
+
+    def ring(k):
+        u, v = k.uv()
+        r, a = (u * u + v * v).sqrt(), k.track(age)
+        return color, (k.smooth(0.0, 0.2, 0.2 - abs(r - (0.25 + 0.6 * a))) * (1 - a) * 0.8 + (1 - r).clip() ** 2 * (1 - a) ** 2 * 0.7).clip(), 2.0
+    kit.quad("burst", kit.sprite("burst", ring), radius * 1.9, radius * 1.9, centre + Vector((0, 0.45, 0)))
+    piece = kit.quad("spark", kit.flare("spark", color, 4.0))
+
+    def fly(k):
+        t = ((k.time() - start) / k.dice(0.5, 1.0)).clip()
+        way, far = k.dice(0, math.tau), radius * (0.6 + k.dice(0.5, 1.0) * (1 - (1 - t) ** 3))
+        return {"at": k.vec(centre.x + way.cos() * far, centre.y - 0.25, centre.z + way.sin() * far - 0.25 * radius * t * t), "size": radius * k.dice(0.1, 0.24) * (1 - t) * (t > 0.0)}
+    kit.swarm("sparks", piece, 22, fly)
 
 
 # ---- the effects ------------------------------------------------------------------
@@ -348,6 +169,8 @@ class Stage:
     def __init__(self, acts, top_of, distance, spec, frames, fps):
         self.acts, self.top_of, self.spec = acts, top_of, spec
         self.frames, self.fps, self.distance = frames, fps, distance
+        self.look = None  # where to look for what was made last, when it isn't one of `taken`
+        self.flash = None  # how much lightning there is in every frame
         self.taken = []  # (slot, first, last, centre, radius)
 
     def half_width(self, y):
@@ -392,8 +215,9 @@ class Stage:
 
 def grow_object(e, stage, crowd):
     centre, radius = stage.overhead(e, crowd)
-    root = grouped(e["show"], SHAPES[e["show"]])
+    root = kit.grouped(e["show"], SHAPES[e["show"]])
     place(root, e, stage.frames, stage.fps, centre, radius, swing=0.35)
+    burst(e, centre, radius)
 
 
 def picture(e, stage, crowd):
@@ -401,18 +225,19 @@ def picture(e, stage, crowd):
     show, label = e.get("show"), e.get("label")
 
     def make():
-        sets.boxes("card_frame", [((0, 0.06, 0), (1.9, 0.1, 1.9))], paint("frame", "#2f6fed"))
-        sets.boxes("card", [((0, 0, 0), (1.7, 0.08, 1.7))], paint("card", "#fffdf5", rough=0.8))
+        sets.boxes("card_frame", [((0, 0.06, 0), (1.9, 0.1, 1.9))], kit.paint("frame", "#2f6fed"))
+        sets.boxes("card", [((0, 0, 0), (1.7, 0.08, 1.7))], kit.paint("card", "#fffdf5", rough=0.8))
         if show:
-            inner = grouped("card_object", SHAPES[show])
+            inner = kit.grouped("card_object", SHAPES[show])
             size = 0.52 if label else 0.7
             inner.scale = (size, size * 0.5, size)
-            inner.location = (0, -0.16, 0.24 if label else 0)
+            inner.location = (0, -0.3, 0.24 if label else 0)
         if label:
             ink = sets.material("fx_ink", "#1f2937", rough=0.8)
-            text("card_label", label, ink, 0.5 if show else 0.9, (0, -0.1, -0.56 if show else 0), 0.02, width=1.45)
+            kit.text("card_label", label, ink, 0.5 if show else 0.9, (0, -0.1, -0.56 if show else 0), 0.02, width=1.45)
 
-    place(grouped("picture", make), e, stage.frames, stage.fps, centre, radius, swing=0.12)
+    place(kit.grouped("picture", make), e, stage.frames, stage.fps, centre, radius, swing=0.12, flip=True)
+    burst(e, centre, radius, "#dfeaff")
 
 
 def above(e, stage, height):
@@ -429,20 +254,20 @@ def above(e, stage, height):
 
 
 def question_mark(e, stage, crowd):
-    root = grouped("question", lambda: text("question", "?", paint("question", "#ffcf33", glow=2), 2.6, thick=0.16))
+    root = kit.grouped("question", lambda: kit.text("question", "?", kit.paint("question", "#ffcf33", glow=2), 2.6, thick=0.16))
     e = {**e, "on": e.get("on") if e.get("on") in stage.acts else next(iter(stage.acts), None)}
     found = above(e, stage, 1.35)
     if found:
         spot, follow, size = found
-        place(root, e, stage.frames, stage.fps, spot, size * 1.15, swing=0.5, follow=follow)
+        place(root, e, stage.frames, stage.fps, spot, size * 1.15, swing=0.5, follow=follow, flip=True)
     else:
         centre, radius = stage.overhead(e, crowd)
-        place(root, e, stage.frames, stage.fps, centre, radius, swing=0.5)
+        place(root, e, stage.frames, stage.fps, centre, radius, swing=0.5, flip=True)
 
 
 def arrow(e, stage, crowd):
     down = [(0, -1), (0.72, -0.15), (0.28, -0.15), (0.28, 1), (-0.28, 1), (-0.28, -0.15), (-0.72, -0.15)]
-    root = grouped("arrow", lambda: flat("arrow", down, paint("arrow", "#ff4d3d", glow=1.5), 0.3))
+    root = kit.grouped("arrow", lambda: kit.flat("arrow", down, kit.paint("arrow", "#ff4d3d", glow=1.5), 0.3))
     found = above(e, stage, 1.5)
     if not found:
         target = stage.latest(e)
@@ -459,15 +284,15 @@ def arrow(e, stage, crowd):
             size *= 0.7
         found = spot, None, size
     spot, follow, size = found
-    place(root, e, stage.frames, stage.fps, spot, size, lift=0.22 * size, follow=follow)
+    place(root, e, stage.frames, stage.fps, spot, size, lift=0.26 * size, follow=follow, bounce=True)
 
 
 def sparkles(e, stage, crowd):
-    """Small stars that twinkle around somebody, around the object that is there, or around everybody."""
+    """Points of light that flash and rise around somebody, around the object that is there, or around everybody."""
     act, target = stage.acts.get(e.get("on")), stage.latest(e)
     follow = lambda f: Vector()
     if act:
-        top = stage.top_of(act, e["first"], e["first"])
+        top = stage.top_of(act, max(1, e["first"]), max(1, e["first"]))
         centre, wide, high = act.home.copy(), 0.35 * top + 0.15, top / 2 + 0.1
         centre.z = top / 2 + 0.1
         follow = act.walked
@@ -476,25 +301,48 @@ def sparkles(e, stage, crowd):
     else:
         wide, high = stage.half_width(1.0) * 0.8, stage.heads(e) / 2 + 0.3
         centre = Vector((0, 1, high))
-    rng = random.Random(str(e))
-    four = [((1.0 if i % 2 == 0 else 0.24) * math.sin(math.tau * i / 8), (1.0 if i % 2 == 0 else 0.24) * math.cos(math.tau * i / 8)) for i in range(8)]
-    mat = paint("sparkle", "#fff3a8", glow=8)
-    t = np.arange(stage.frames) / stage.fps
+    size = 0.1 * stage.half_width(1.0) + 0.05
+
+    def star(k):
+        u, v = k.uv()
+        r = (u * u + v * v).sqrt()
+        beams = ((1 - abs(u) * 12).clip() * (1 - abs(v)).clip() ** 2).max((1 - abs(v) * 12).clip() * (1 - abs(u)).clip() ** 2)
+        light = (1 - r * 3.2).clip() ** 1.5 + beams + (1 - r).clip() ** 3 * 0.4
+        return k.mix((1 - r * 2.5).clip(), k.ramp(k.own(), (0.0, "#ffb52e"), (0.5, "#ffe38a"), (1.0, "#fff6dd")), "#ffffff"), light.clip(), 3.5
+    spark = kit.quad("sparkle", kit.sprite("sparkle", star))
+
+    def shine(k):
+        t = k.time()
+        beat = t * k.dice(0.55, 1.1) + k.dice()
+        again, age, n = beat.floor(), beat % 1.0, k.number()
+        around = k.dice_of(n, again) * math.tau  # every time in another place
+        far = k.dice_of(n, again) ** 0.5 * 0.5 + 0.62
+        flash = (age * math.pi).sin() ** 2 * (0.75 + 0.25 * (t * 23 + n).sin())
+        at = k.vec(around.cos() * far * wide, -0.2 - 0.3 * k.dice(), (around.sin() * far * high + 0.16 * age).max(0.06 - centre.z))
+        return {"at": at, "size": (0.25 + 0.75 * k.dice() ** 3) * size * flash * k.track(kit.rising(e, 0.35, 0.4)), "turn": k.vec(0.0, 0.3 * (age - 0.5), 0.0)}
+    holder = kit.swarm("sparkles", spark, 46, shine)
     path = np.array([follow(f) for f in range(1, stage.frames + 1)])
-    there = np.clip(presence(e, stage.frames, stage.fps), 0, 1)
-    size = 0.05 * stage.half_width(1.0) + 0.03
-    for i in range(16):
-        a = math.tau * (i + rng.uniform(-0.3, 0.3)) / 16
-        reach = rng.uniform(0.75, 1.1)
-        spot = centre + Vector((math.cos(a) * wide * reach, rng.uniform(-0.45, -0.2), math.sin(a) * high * reach))
-        spot.z = max(0.12, spot.z)
-        root = grouped("sparkle", lambda: flat("sparkle", four, mat, 0.16))
-        twinkle = np.maximum(0, np.sin(t * rng.uniform(3, 5) + rng.uniform(0, 6))) * there * size * rng.uniform(0.8, 1.7)
-        curves(root, stage.frames, {
-            **{("location", k): spot[k] + path[:, k] + (0.12 * ((t * 0.5 + i / 16) % 1) if k == 2 else 0) for k in range(3)},
-            **{("scale", k): np.maximum(twinkle, 1e-4) for k in range(3)},
-        })
-        hide_outside(root, e, stage.frames)
+    kit.move(holder, at=[centre[k] + path[:, k] for k in range(3)])
+
+
+def ribbon(name, points, mat):
+    """A strip from pairs of points [(one side, other side), …]; on it u runs along (-1…1) and v across."""
+    flat_points = [tuple(p) for pair in points for p in pair]
+    uvs = [(2 * i / (len(points) - 1) - 1, side) for i in range(len(points)) for side in (-1, 1)]
+    faces = [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(len(points) - 1)]
+    return kit.solid(name, flat_points, faces, mat, uvs=uvs)
+
+
+# the colours as white light falls apart: without hard borders
+SPECTRUM = ((0.0, "#ff2a2a"), (0.17, "#ff8a1f"), (0.33, "#ffe62e"), (0.5, "#35d455"), (0.68, "#2aa8ff"), (0.84, "#3a55ff"), (1.0, "#9a3cf0"))
+
+
+def progress(e, delay, seconds):
+    """How far something has come in every frame, 0–1 and a bit more, and how much of it is there at the end."""
+    f = np.arange(1, kit.frames + 1)
+    t = np.clip(((f - e["first"]) / kit.fps - delay) / seconds, 0, 1)
+    gone = np.clip((e["last"] - f) / (0.35 * kit.fps), 0, 1) if e["last"] < kit.frames else np.ones(kit.frames)
+    return 1.15 * t * t * (3 - 2 * t), gone
 
 
 def light_beam(e, stage, crowd):
@@ -504,70 +352,100 @@ def light_beam(e, stage, crowd):
     y = centre.y + 0.05  # through the middle of the object
     hit = Vector((centre.x, y, centre.z))
     start = Vector((-half * 1.3, y, min(stage.top(DEPTH) * 1.05, centre.z + 0.5 * (centre.x + 1.3 * half))))
-    thick = max(0.035, 0.1 * radius)
+    thick = max(0.1, 0.34 * radius)
 
-    def line(name, a, b, mat, r, delay, seconds):
-        root = grouped(name, lambda: tube(name, [a, b], mat, r))
-        drawn(root.children[0], e, stage.frames, stage.fps, delay, seconds)
-        hide_outside(root, e, stage.frames)
+    def beam(name, a, b, delay, seconds, much):
+        come, gone = progress(e, delay, seconds)
+        across = Vector(((b - a).z, 0, -(b - a).x)).normalized() * thick
+        long = (b - a).length
 
-    white = paint("beam", "#fffbe6", glow=9)
+        def draw(k):
+            u, v = k.uv()
+            along = (u + 1) * 0.5
+            side = abs(v)
+            # fine dust in the light makes streaks that drift along it
+            dust = k.noise(k.vec(along * long * 0.5 - k.clock() * 0.25, v * 3.5, 0.0), 1.6, 3)
+            body = (1 - side).clip() ** 1.6 * (0.5 + 0.7 * dust) + (1 - side * 3.4).clip() * 0.7
+            return k.mix((1 - side * 2).clip(), "#ffe7a8", "#fffef4"), (body * much * k.smooth(0.0, 0.12, k.track(come) - along) * k.track(gone)).clip(), 2.6
+        kit.solid(name, [tuple(p) for p in (a - across, b - across, b + across, a + across)], [(0, 1, 2, 3)], kit.sprite(name, draw), uvs=[(-1, -1), (1, -1), (1, 1), (-1, 1)])
+        mote = kit.sphere("mote", 1, kit.sprite("mote", lambda k: ("#fffbe0", 1.0, 5.0)), 6)
+
+        def float_(k):
+            t = k.time()
+            s, w = (k.dice() + t * k.dice(0.01, 0.05)) % 1.0, k.dice(-0.75, 0.75) + (t * k.dice(0.4, 1.2) + k.dice(0, 6)).sin() * 0.12
+            blink = (t * k.dice(1.5, 4) + k.dice(0, 6)).sin().max(0.0)
+            return {"at": k.vec(a.x + (b.x - a.x) * s + across.x * w, y - 0.1, a.z + (b.z - a.z) * s + across.z * w), "size": 0.011 * k.dice(0.5, 1.4) * blink * (s < k.track(np.clip(come, 0, 1) * gone))}
+        kit.swarm(f"{name}_motes", mote, 46, float_)
+
     if not e.get("split"):
-        line("beam", start, hit + (hit - start) * 0.9, white, thick, 0, GROW * 0.7)
+        beam("beam", start, hit + (hit - start) * 0.9, 0, GROW * 0.8, 0.8)
         return
-    line("beam", start, hit, white, thick, 0, GROW * 0.5)
-    for k, color in enumerate(RAINBOW):
-        angle = math.radians(2 - 8.5 * k)
-        reach = (half * 1.3 - centre.x) / math.cos(angle)
-        end = hit + Vector((math.cos(angle) * reach, 0, math.sin(angle) * reach))
-        line(f"ray_{k}", hit + Vector((0, 0.01 * k, 0)), end, paint(f"ray{k}", color, glow=5), thick * 0.75, GROW * 0.5 + 0.04 * k, GROW * 0.6)
+    beam("beam", start, hit, 0, GROW * 0.5, 0.85)
+    come, gone = progress(e, GROW * 0.45, GROW * 0.8)
+    first_angle, last_angle = math.radians(7), math.radians(-44)
+
+    def colours(k):
+        u, v = k.uv()  # u turns from red to violet, v goes outwards
+        across, out = (u + 1) * 0.5, (v + 1) * 0.5
+        edge = k.smooth(0.0, 0.08, across) * k.smooth(0.0, 0.08, 1 - across)
+        dust = k.noise(k.vec(across * 7, out * 1.5 - k.clock() * 0.2, 3.0), 1.5, 3)
+        return k.ramp(across, *((0.06 + 0.88 * p, c) for p, c in SPECTRUM)), (edge * (0.85 + 0.2 * dust) * (1 - 0.35 * out) * k.smooth(0.0, 0.15, k.track(come) - out) * k.track(gone)).clip(), 1.7
+    points = []
+    for i in range(41):
+        angle = first_angle + (last_angle - first_angle) * i / 40
+        way = Vector((math.cos(angle), 0, math.sin(angle)))
+        points.append((hit + way * 0.02, hit + way * ((half * 1.5 - centre.x) / way.x)))
+    ribbon("fan", points, kit.sprite("fan", colours))
+    kit.halo("beam_hit", "#fffbe0", radius * 0.9, 3.0, 0.9, at=hit + Vector((0, -0.75 * radius, 0)), pulse=np.clip(come * 1.4, 0, 1) * gone * (0.85 + 0.15 * np.sin(kit.seconds() * 9)))
 
 
 def rainbow(e, stage, crowd):
     for o in [o for o in bpy.data.objects if o.name.split(".")[0] == "rainbow"]:
         bpy.data.objects.remove(o)  # the sky has one of its own, which would be there before its word
-    if stage.spec.get("setting") in OPEN_SKY:
+    sky = stage.spec.get("setting") in OPEN_SKY
+    if sky:
         y = 60.0
         half = stage.half_width(y)
         apex = shots.AIM.z + shots.HALF_VIEW * (stage.distance + y) * 0.74
-        radius, centre, alpha = half * 1.12, Vector((0, y, 0)), 0.6
+        radius, centre, much = half * 1.12, Vector((0, y, 0)), 0.78
         centre.z = apex - radius
-        band = radius * 0.06
+        band = radius * 0.25
     else:
         centre, size = stage.overhead(e, crowd)
-        radius, alpha, band = size * 1.1, 1.0, size * 0.11
+        radius, much, band = size * 1.1, 0.95, size * 0.5
         centre = centre - Vector((0, 0, 0.5 * radius))
-    for k, color in enumerate(RAINBOW):
-        r = radius - k * band
-        points = [centre + Vector((-math.cos(math.pi * i / 64) * r, 0, math.sin(math.pi * i / 64) * r)) for i in range(65)]
-        mat = paint(f"rainbow{k}", color, rough=1.0, alpha=alpha, glow=2.5)
-        root = grouped("rainbow_arc", lambda: tube("rainbow_arc", points, mat, band * 0.52))
-        drawn(root.children[0], e, stage.frames, stage.fps, 0.03 * k, GROW * 1.2)
-        hide_outside(root, e, stage.frames)
+    come, gone = progress(e, 0, GROW * 1.5)
+    light = 1.25 if not sky else 0.35 + 0.95 * weather.daylight(stage)
 
-
-def rain(e, stage, crowd):
-    if stage.spec.get("setting") in ROOFED:
-        print("no rain here: it has a roof")
+    def bow(name, outer, wide, cover, turned=False):
+        def draw(k):
+            u, v = k.uv()
+            out = (1 - v) * 0.5 if not turned else (v + 1) * 0.5  # 0 where it's red
+            edge = k.smooth(0.0, 0.2, out) * k.smooth(0.0, 0.3, 1 - out)
+            air = 0.8 + 0.4 * k.noise(k.vec(u * 3, v * 0.3, 0.0), 1.2, 2, k.clock() * 0.15)
+            feet = k.smooth(0.0, 0.14, 1 - abs(u)) if sky else 1.0
+            return k.ramp(out, *((0.1 + 0.78 * p, c) for p, c in SPECTRUM)), (edge * air * cover * feet * k.smooth(0.0, 0.12, k.track(come) - (u + 1) * 0.5) * k.track(gone)).clip(), light
+        points = []
+        for i in range(97):
+            a = math.pi * i / 96
+            way = Vector((-math.cos(a), 0, math.sin(a)))
+            points.append((centre + way * (outer - wide), centre + way * outer))
+        ribbon(name, points, kit.sprite(name, draw))
+    bow("rainbow_arc", radius, band, much)
+    if sky:  # a real one has a fainter one around it, with the colours the other way round
+        bow("rainbow_second", radius * 1.36, band * 1.2, much * 0.22, turned=True)
         return
-    blocky = sets._style != "cartoon"
-    streak = sets.template(sets.cube("fx_rain_drop", (0, 0, 0), (0.035, 0.035, 0.16) if blocky else (0.012, 0.012, 0.3), paint("rain", "#cfe8ff", glow=1.5)), base_at_zero=False)
-    far = stage.distance
-    holder = sets.drifting("fx_rain", streak, 1500, (-7, 2.2 - far * 0.55, 0), (7, 14, 9), (-0.5, 0, -11), seed=3)
-    holder.visible_shadow = False
-    hide_outside(holder, e, stage.frames)
 
 
 MAKERS = {
-    "rain": rain, "rainbow": rainbow, "light-beam": light_beam, "sparkles": sparkles, "arrow": arrow,
-    "question-mark": question_mark, "object": grow_object, "picture": picture,
+    "rainbow": rainbow, "light-beam": light_beam, "sparkles": sparkles, "arrow": arrow, "question-mark": question_mark,
+    "object": grow_object, "picture": picture, **weather.MAKERS, **events.MAKERS,
 }
+NOT_IN = {**weather.NOT_IN, **events.NOT_IN}
 
 
 def build(happenings, acts, top_of, distance, spec, frames, fps, scene):
     """Makes them all. Returns where to look for the ones that are worth a look: {id(effect): place}."""
-    global _glow
-    _glow = 0.3 / 2 ** scene.view_settings.exposure
     stage = Stage(acts, top_of, distance, spec, frames, fps)
     small, spots = spec.get("setting") not in OPEN_SKY, {}
     big = [e for e in happenings if e["effect"] in ("object", "picture") or (e["effect"] == "rainbow" and small)]
@@ -576,14 +454,25 @@ def build(happenings, acts, top_of, distance, spec, frames, fps, scene):
             raise ValueError(f"unknown effect {e['effect']!r}; known: {', '.join(MAKERS)}")
         # how many share the room above the heads while this one is there
         crowd = sum(b["first"] < e["last"] and b["last"] > e["first"] for b in big)
-        taken = len(stage.taken)
+        if stage.spec.get("setting") in NOT_IN.get(e["effect"], ()):
+            print(f"no {e['effect']} here")
+            continue
+        taken, before = len(stage.taken), set(bpy.data.objects)
+        kit.first, stage.look = e["first"], None
         MAKERS[e["effect"]](e, stage, max(1, crowd))
+        for o in [o for o in bpy.data.objects if o not in before and o.location.z > -50]:
+            o.visible_shadow = False
+            if o.parent is None and not seen_by_itself(o):
+                hide_outside(o, e, frames)
         if len(stage.taken) > taken:
             spots[id(e)] = stage.taken[-1][3]
+        elif stage.look:
+            spots[id(e)] = stage.look
         elif e["effect"] == "rainbow":
             spots[id(e)] = Vector((0, 2.5, stage.top(2.5)))
         elif e["effect"] in ("light-beam", "arrow") and stage.latest(e) and e.get("on") not in acts:
             spots[id(e)] = stage.latest(e)[0]
         print(f"effect {e['effect']} {e.get('show') or ''} frames {e['first']}-{e['last']}")
+    kit.light_up(scene, stage.flash)
     scene.frame_set(1)
     return spots

@@ -75,7 +75,8 @@ src/
   policies/    platform specs + content policy (edit these, not the agents)
   llm/         Anthropic client + offline mock
 blender/       make_character.py (procedural rigged people and animals), render_scene.py,
-               acting.py (several actions per scene), shots.py (camera), effects.py (rain, rainbow, objects…),
+               acting.py (several actions per scene), shots.py (camera), effects.py, weather.py,
+               events.py, objects.py, fxkit.py (rain, fire, explosions, rainbow, objects…),
                interact.py (looking, pointing, giving, coming and going),
                gait.py (steps that match the speed, feet that stay where they are put),
                faces.py (blinking, a mouth that follows the words, eyes for animals that have none, pupils that look at the story or the camera)
@@ -104,9 +105,13 @@ blender/       make_character.py (procedural rigged people and animals), render_
 - **Voice first.** The narration is recorded before rendering (`VOICING`). Its length decides how long each scene
   is, so a video can come out a bit longer or shorter than `--duration`. Takes are kept in `data/work/<jobId>/voice/`
   and reused on a retry.
-- **Effects.** A scene can have up to 3 `effects` (rain, rainbow, light-beam, sparkles, arrow, question-mark, object,
-  picture), each starting on a word. Their names and what the script-writer reads are in `src/policies/effects.ts`,
-  how they're built in `blender/effects.py`. A close-up in which an effect would be out of view becomes a wide shot.
+- **Effects.** A scene can have up to 3 `effects`, each starting on a word: weather (rain, snow, lightning, leaves, fog),
+  fire, fireflies, a shooting star, bubbles, confetti, a rainbow, a light-beam, sparkles, an arrow, a question-mark, an
+  object or a picture; big events (explosion, fireworks, volcano, meteor, earthquake, tornado); light and magic (aurora,
+  sun-rays, portal, electricity, smoke-puff); and splash, sound-waves or a shower of any object. Their names and what the script-writer reads are in `src/policies/effects.ts`; how they're built
+  in `blender/effects.py`, `weather.py` and `events.py`, the 24 objects in `objects.py`, and the tools for glows, glass and particles
+  in `fxkit.py`. Weather also changes the light of the whole set. A close-up in which an effect would be out of view
+  becomes a wide shot.
 - **Interaction.** An action can be aimed: `{ "do": "talk", "to": "Pip" }`, `{ "do": "point", "to": "effect" }`,
   `{ "do": "give", "to": "Pip", "show": "coin" }`. Who has nothing else to do looks at the speaker and at new effects
   (`blender/interact.py`).

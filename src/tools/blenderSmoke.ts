@@ -131,6 +131,69 @@ const WITH_EFFECTS: Case[] = [
     },
   },
   {
+    name: 'effects-storm', style: 'cartoon', setting: 'city-street', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 5, actions: [['idle', 'run'], ['look-around']], starts: [[null, 2.5]], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'rain', start: 0.3 }, { effect: 'lightning', start: 1 }],
+    },
+  },
+  {
+    name: 'effects-camp', style: 'cartoon', setting: 'forest', timeOfDay: 'night', cast: PAIR,
+    story: {
+      seconds: 5, actions: [['idle', 'talk'], ['idle']], shots: [{ view: 'wide', move: 'push-in' }],
+      effects: [{ effect: 'fire', start: 0.5 }, { effect: 'fireflies', start: 0 }, { effect: 'shooting-star', start: 2 }],
+    },
+  },
+  {
+    name: 'effects-winter', style: 'roblox', setting: 'farm', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 4, actions: [['walk', 'talk']], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'snow', start: 0 }, { effect: 'fog', start: 1 }],
+    },
+  },
+  {
+    name: 'effects-party', style: 'minecraft', setting: 'park', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 5, actions: [['dance'], ['jump']], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'confetti', start: 0.5 }, { effect: 'bubbles', start: 0 }, { effect: 'leaves', start: 1 }],
+    },
+  },
+  {
+    name: 'effects-disaster', style: 'cartoon', setting: 'desert', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 6, actions: [['look-around', 'run'], ['idle']], starts: [[null, 2]], shots: [{ view: 'wide' }, { view: 'medium', on: 'B' }],
+      effects: [{ effect: 'meteor', start: 0 }, { effect: 'explosion', start: 2 }, { effect: 'earthquake', start: 4 }],
+    },
+  },
+  {
+    name: 'effects-nature', style: 'minecraft', setting: 'meadow', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 5, actions: [['idle', 'point'], ['look-around']], starts: [[null, 2]], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'volcano', on: 'left', start: 0.5 }, { effect: 'tornado', on: 'right', start: 2 }, { effect: 'sun-rays', start: 0 }],
+    },
+  },
+  {
+    name: 'effects-sky', style: 'roblox', setting: 'beach', timeOfDay: 'night', cast: PAIR,
+    story: {
+      seconds: 5, actions: [['dance'], ['jump']], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'aurora', start: 0 }, { effect: 'fireworks', start: 1.5 }, { effect: 'splash', on: 'B', start: 2 }],
+    },
+  },
+  {
+    name: 'effects-magic', style: 'cartoon', setting: 'forest', timeOfDay: 'night', cast: PAIR,
+    story: {
+      seconds: 5, actions: [['idle', 'walk'], ['talk']], starts: [[null, 1]], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'portal', start: 0.3 }, { effect: 'electricity', on: 'A', start: 1 }, { effect: 'smoke-puff', on: 'B', start: 2.5 }],
+    },
+  },
+  {
+    name: 'effects-show', style: 'cartoon', setting: 'office', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 5, actions: [['talk'], ['dance']], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'sound-waves', on: 'A', start: 0 }, { effect: 'shower', show: 'coin', start: 1 }, { effect: 'shower', show: 'music-note', start: 2.5 }],
+    },
+  },
+  {
     name: 'effects-shapes', style: 'cartoon', setting: 'beach', timeOfDay: 'sunset', cast: ['person'],
     story: {
       seconds: SHAPES.length, fps: 4, actions: [['talk']], shots: [{ view: 'wide' }],

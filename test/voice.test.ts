@@ -1,9 +1,10 @@
+import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { captionsFor } from '../src/agents/audioGenerator.js';
 import { sceneLength } from '../src/agents/voiceRecorder.js';
 import type { Scene, SceneEffect, SpokenWord } from '../src/core/types.js';
-import { effectsProblem, startOf, timeOf, timedEffects } from '../src/policies/effects.js';
+import { EFFECT_NAMES, NOT_IN, SHAPES, effectsProblem, startOf, timeOf, timedEffects } from '../src/policies/effects.js';
 import { actionListOf, startsOf } from '../src/policies/shots.js';
 import { spreadWords, wordsFrom } from '../src/services/tts/tts.js';
 
@@ -52,10 +53,11 @@ test('actions and effects start on their word', () => {
 
 test('reports every effect that cannot be shown', () => {
   assert.equal(effectsProblem(scene()), undefined);
-  const effects = [{ effect: 'fireworks' }, { effect: 'object', at: 'rainbow' }, { effect: 'rainbow', at: 'thunder' }] as unknown as SceneEffect[];
+  const effects = [{ effect: 'laser' }, { effect: 'object', at: 'rainbow' }, { effect: 'rainbow', at: 'thunder' }] as unknown as SceneEffect[];
   const problem = effectsProblem(scene({ effects }))!;
-  assert.match(problem, /fireworks.*needs "show".*thunder/s);
-  assert.match(effectsProblem(scene({ setting: 'office', effects: [{ effect: 'rain' }] }))!, /can't rain/);
+  assert.match(problem, /laser.*needs "show".*thunder/s);
+  assert.match(effectsProblem(scene({ setting: 'office', effects: [{ effect: 'rain' }] }))!, /can't be rain/);
+  assert.match(effectsProblem(scene({ effects: [{ effect: 'shower' }] }))!, /needs "show"/);
 });
 
 test('captions follow the words', () => {
@@ -63,4 +65,16 @@ test('captions follow the words', () => {
     { start: 10, end: 15, text: 'Look up—there’s a Rainbow, right' },
     { start: 15, end: 15.8, text: 'there!' },
   ]);
+});
+
+test('Blender knows every effect and object, and the same places where they cannot be', async () => {
+  const [effects, weather, events, objects] = await Promise.all(['effects', 'weather', 'events', 'objects'].map((f) => readFile(`blender/${f}.py`, 'utf8')));
+  const makers = [effects, weather, events].map((text) => text.match(/^MAKERS = \{[^}]*\}/m)![0]).join();
+  for (const name of EFFECT_NAMES) assert.ok(makers.includes(`"${name}":`), `no maker for ${name}`);
+  for (const list of ['REAL', 'PLAIN']) {
+    const made = objects.match(new RegExp(`^${list} = \\{[^}]*\\}`, 'm'))![0];
+    for (const name of SHAPES) assert.ok(made.includes(`"${name}":`), `no ${name} in ${list}`);
+  }
+  const there = [weather, events].map((text) => text.slice(text.indexOf('NOT_IN = '))).join();
+  for (const name of Object.keys(NOT_IN)) assert.ok(there.includes(`"${name}"`), `${name} is missing in NOT_IN`);
 });

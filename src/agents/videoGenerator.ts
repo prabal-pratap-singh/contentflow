@@ -147,7 +147,7 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
       .join(', ');
     const filmed = shots.map((s) => `${s.view}${s.on ? ` of ${s.on}` : ''} (${s.move ?? 'static'})`).join(', then ');
     const effects = [
-      ...staged.lasting.map(({ effect }) => ({ effect, start: 0, already: true })),
+      ...staged.lasting.map(({ effect, on }) => ({ effect, on, start: 0, already: true })),
       ...timedEffects(scene, words),
     ] as TimedEffect[];
     const happens = effects.map((e) => [EFFECTS[e.effect], e.show, e.label].filter(Boolean).join(', ')).join('; ');
