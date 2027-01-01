@@ -15,12 +15,12 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { config } from '../config.js';
-import type { RealSize, Shot, VideoStyle } from '../core/types.js';
+import type { RealSize, Shot, VideoStyle, SpokenWord } from '../core/types.js';
 import { BODY_NAMES, parseStyle, type Body } from '../policies/videoStyles.js';
 import { SHAPES, type TimedEffect } from '../policies/effects.js';
 import { SETTING_NAMES, type SceneSetting, type TimeOfDay } from '../policies/sceneSettings.js';
 import { ffmpeg, hasBinary, hasFilter, run } from '../services/ffmpeg.js';
-import type { SceneSpec } from '../services/renderers/renderer.js';
+import type { SceneActor, SceneSpec } from '../services/renderers/renderer.js';
 
 /** One character per body shape. */
 const CHARACTERS: Record<Body, { kind: string; description: string; size: RealSize; colors: string[] }> = {
@@ -41,7 +41,7 @@ interface Case {
   /** Who is in it, from left to right. */
   cast: Body[];
   /** Several actions and shots, in a clip long enough to show them all. */
-  story?: { seconds: number; /** Fewer frames for a case that only has to show what things look like. */ fps?: number; actions: string[][]; starts?: (number | null)[][]; shots: Shot[]; effects?: TimedEffect[] };
+  story?: { seconds: number; /** Fewer frames for a case that only has to show what things look like. */ fps?: number; actions: string[][]; starts?: (number | null)[][]; targets?: (string | null)[][]; shows?: (string | null)[][]; enter?: SceneActor['enter'][]; shots: Shot[]; effects?: TimedEffect[]; words?: SpokenWord[] };
 }
 
 const PAIR: Body[] = ['person', 'quadruped'];
@@ -65,6 +65,40 @@ const STORIES: Case[] = [
     story: { seconds: 6, actions: [['run', 'jump', 'dance'], ['run', 'idle']], shots: [{ view: 'wide', move: 'pan-left' }, { view: 'medium', on: 'B' }, { view: 'close-up', on: 'A' }] },
   },
 ];
+
+/** Characters that do something with each other, come in and leave. */
+const TOGETHER: Case[] = [
+  {
+    name: 'together-give', style: 'cartoon', setting: 'park', timeOfDay: 'day', cast: ['person', 'person'],
+    story: {
+      seconds: 8, fps: 15, actions: [['walk', 'talk', 'give'], ['idle']], targets: [['B', 'B', 'B']], shows: [[null, null, 'heart']], enter: ['left', 'here'], shots: [{ view: 'wide' }],
+    },
+  },
+  {
+    name: 'together-point', style: 'cartoon', setting: 'meadow', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 8, fps: 15, actions: [['talk', 'point', 'walk'], ['idle']], targets: [['B', 'effect', 'right']], starts: [[null, 2.5, 5.5]], shots: [{ view: 'wide' }],
+      effects: [{ effect: 'object', show: 'sun', on: 'right', start: 2.5 }],
+    },
+  },
+  {
+    name: 'together-blocky', style: 'minecraft', setting: 'farm', timeOfDay: 'day', cast: PAIR,
+    story: {
+      seconds: 7, fps: 15, actions: [['give', 'point'], ['idle', 'walk']], targets: [['B', 'B'], [null, 'left']], starts: [[], [null, 5]], shows: [['leaf', null]], enter: ['here', 'here'], shots: [{ view: 'wide' }],
+    },
+  },
+  {
+    name: 'together-underwater', style: 'cartoon', setting: 'underwater', timeOfDay: 'day', cast: ['octopus', 'fish'],
+    story: { seconds: 6, fps: 15, actions: [['talk'], ['swim', 'idle', 'swim']], targets: [['B'], ['A', null, 'right']], enter: ['here', 'right'], shots: [{ view: 'wide' }] },
+  },
+];
+
+/** Blinking, and a mouth that follows the words (A) or stays closed (B). */
+const SPOKEN: SpokenWord[] = ['Oh', 'wow,', 'look', 'at', 'all', 'those', 'beautiful', 'colours!'].map((text, i) => ({ text, start: 0.2 + i * 0.35, end: 0.5 + i * 0.35 }));
+const WITH_FACES: Case[] = (['cartoon', 'roblox', 'minecraft'] as const).map((style) => ({
+  name: `faces-${style}`, style, setting: 'meadow', timeOfDay: 'day', cast: PAIR,
+  story: { seconds: 4, fps: 15, actions: [['talk'], ['idle']], shots: [{ view: 'close-up', on: 'A' }, { view: 'close-up', on: 'B' }], words: SPOKEN },
+}));
 
 /** Every effect, in the open and under a roof, and everything an object can show. */
 const WITH_EFFECTS: Case[] = [
@@ -119,6 +153,8 @@ function allCases(): Case[] {
     ...setsIn('cartoon'),
     ...STORIES,
     ...WITH_EFFECTS,
+    ...TOGETHER,
+    ...WITH_FACES,
     { name: 'meadow-sunset', style: 'cartoon', setting: 'meadow', timeOfDay: 'sunset', cast: ['bird', 'bug'] },
     { name: 'forest-night', style: 'cartoon', setting: 'forest', timeOfDay: 'night', cast: ['snake', 'bird'] },
     { name: 'roblox-meadow', style: 'roblox', setting: 'meadow', timeOfDay: 'day', cast: PAIR },
@@ -198,7 +234,7 @@ function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: n
     width: Math.round((size * config.render.masterWidth) / config.render.masterSize / 2) * 2,
     actors: c.cast.map((body, i) => ({
       name: 'AB'[i], modelPath: models.get(`${c.style}-${body}`)!, size: CHARACTERS[body].size,
-      actions: (c.story?.actions ?? walkAndTalk)[i] ?? ['idle'], starts: c.story?.starts?.[i], position: { x: c.cast.length === 1 ? 0 : i ? 0.35 : -0.35, z: 0.5 },
+      actions: (c.story?.actions ?? walkAndTalk)[i] ?? ['idle'], starts: c.story?.starts?.[i], targets: c.story?.targets?.[i], shows: c.story?.shows?.[i], enter: c.story?.enter?.[i], position: { x: c.cast.length === 1 ? 0 : i ? 0.35 : -0.35, z: 0.5 },
     })),
     environment: c.setting,
     setting: c.setting,
@@ -206,6 +242,7 @@ function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: n
     camera: 'orbit',
     shots: c.story?.shots,
     effects: c.story?.effects,
+    words: c.story?.words,
     prompt: '',
   };
 }

@@ -75,7 +75,10 @@ src/
   policies/    platform specs + content policy (edit these, not the agents)
   llm/         Anthropic client + offline mock
 blender/       make_character.py (procedural rigged people and animals), render_scene.py,
-               acting.py (several actions per scene), shots.py (camera), effects.py (rain, rainbow, objects…)
+               acting.py (several actions per scene), shots.py (camera), effects.py (rain, rainbow, objects…),
+               interact.py (looking, pointing, giving, coming and going),
+               gait.py (steps that match the speed, feet that stay where they are put),
+               faces.py (blinking, a mouth that follows the words, eyes for animals that have none, pupils that look at the story or the camera)
 ```
 
 ## Notes and caveats
@@ -104,5 +107,14 @@ blender/       make_character.py (procedural rigged people and animals), render_
 - **Effects.** A scene can have up to 3 `effects` (rain, rainbow, light-beam, sparkles, arrow, question-mark, object,
   picture), each starting on a word. Their names and what the script-writer reads are in `src/policies/effects.ts`,
   how they're built in `blender/effects.py`. A close-up in which an effect would be out of view becomes a wide shot.
+- **Interaction.** An action can be aimed: `{ "do": "talk", "to": "Pip" }`, `{ "do": "point", "to": "effect" }`,
+  `{ "do": "give", "to": "Pip", "show": "coin" }`. Who has nothing else to do looks at the speaker and at new effects
+  (`blender/interact.py`).
+- **Steps and hands.** Whoever walks or runs moves exactly as fast as their steps take them, so feet don't slide; with
+  little room the steps get slower and smaller (`blender/gait.py`, `Act.set_out` in `render_scene.py`). Fingers move in
+  every movement, and point or hold something when the story says so (`blender/motions.py`).
+- **Connected scenes.** `{ "do": "walk", "to": "right" }` as the last action leaves the scene; in the next place the
+  character comes in from the left. Characters keep their side, the same place always looks the same, and rain or a
+  rainbow lasts while the place doesn't change (`src/policies/continuity.ts`).
 - The Blender scripts have not been run in CI. Expect to tune them on your
   machine (camera framing, lighting, the EEVEE engine name).

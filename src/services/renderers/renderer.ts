@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import type { RealSize, Shot, VideoStyle } from '../../core/types.js';
+import type { RealSize, Shot, SpokenWord, VideoStyle } from '../../core/types.js';
 import type { TimedEffect } from '../../policies/effects.js';
 import type { SceneSetting, TimeOfDay } from '../../policies/sceneSettings.js';
 import { INTERMEDIATE_X264, ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
@@ -13,6 +13,12 @@ export interface SceneActor {
   actions: string[]; // one after the other: idle | walk | wave | talk | jump | ...
   /** When each action starts, in seconds; null → they share the time there is. */
   starts?: (number | null)[];
+  /** Whom or what each action is aimed at: a character, "effect", "left", "right" or null (blender/interact.py). */
+  targets?: (string | null)[];
+  /** What is handed over, for each action. */
+  shows?: (string | null)[];
+  /** From where the actor comes in; "here" → was already there when the scene before ended. */
+  enter?: 'left' | 'right' | 'here';
   /** Normalised stage position, x in [-1,1] (left→right), z depth in [0,1]. */
   position: { x: number; z: number };
 }
@@ -29,6 +35,8 @@ export interface SceneSpec {
   environment: string;
   /** Which Blender set to build (src/policies/sceneSettings.ts). Missing → meadow. */
   setting?: SceneSetting;
+  /** Scenes with the same place get exactly the same set. Missing → a set of its own. */
+  place?: string;
   timeOfDay?: TimeOfDay;
   /** EEVEE samples per frame (quality vs time). Missing → depends on the setting (render_scene.py). */
   samples?: number;
@@ -38,6 +46,8 @@ export interface SceneSpec {
   shots?: Shot[];
   /** Rain, a rainbow, floating objects… (blender/effects.py). */
   effects?: TimedEffect[];
+  /** The narration: whoever talks moves their mouth with it (blender/faces.py). */
+  words?: SpokenWord[];
   onScreenText?: string;
   /** Full natural-language shot description — used by AI video renderers. */
   prompt: string;

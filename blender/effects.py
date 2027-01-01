@@ -35,6 +35,8 @@ def timed(wanted, frames, fps):
     out = []
     for e in wanted or []:
         first = min(max(1, round(e.get("start", 0) * fps) + 1), frames)
+        if e.get("already"):
+            first = -round(4 * fps)  # long enough ago to be complete
         last = frames if e.get("end") is None else min(frames, round(e["end"] * fps))
         out.append({**e, "first": first, "last": max(first, last)})
     return sorted(out, key=lambda e: e["first"])
@@ -356,7 +358,7 @@ class Stage:
         return shots.AIM.z + shots.HALF_VIEW * (self.distance + y - shots.AIM.y) * 0.8
 
     def heads(self, e):
-        return max((self.top_of(a, e["first"], e["last"]) for a in self.acts.values()), default=0.0)
+        return max((self.top_of(a, max(1, e["first"]), e["last"]) for a in self.acts.values()), default=0.0)
 
     def slot(self, e, others):
         """left, center or right: the wanted one, or the next that is free at that time."""
@@ -563,16 +565,25 @@ MAKERS = {
 
 
 def build(happenings, acts, top_of, distance, spec, frames, fps, scene):
+    """Makes them all. Returns where to look for the ones that are worth a look: {id(effect): place}."""
     global _glow
     _glow = 0.3 / 2 ** scene.view_settings.exposure
     stage = Stage(acts, top_of, distance, spec, frames, fps)
-    small = spec.get("setting") not in OPEN_SKY
+    small, spots = spec.get("setting") not in OPEN_SKY, {}
     big = [e for e in happenings if e["effect"] in ("object", "picture") or (e["effect"] == "rainbow" and small)]
     for e in happenings:
         if e["effect"] not in MAKERS:
             raise ValueError(f"unknown effect {e['effect']!r}; known: {', '.join(MAKERS)}")
         # how many share the room above the heads while this one is there
         crowd = sum(b["first"] < e["last"] and b["last"] > e["first"] for b in big)
+        taken = len(stage.taken)
         MAKERS[e["effect"]](e, stage, max(1, crowd))
+        if len(stage.taken) > taken:
+            spots[id(e)] = stage.taken[-1][3]
+        elif e["effect"] == "rainbow":
+            spots[id(e)] = Vector((0, 2.5, stage.top(2.5)))
+        elif e["effect"] in ("light-beam", "arrow") and stage.latest(e) and e.get("on") not in acts:
+            spots[id(e)] = stage.latest(e)[0]
         print(f"effect {e['effect']} {e.get('show') or ''} frames {e['first']}-{e['last']}")
     scene.frame_set(1)
+    return spots

@@ -20,8 +20,16 @@ export interface Shot {
   move?: CameraMove;
 }
 
-/** Something a character does; `at` is the word of the narration it starts on. */
-export type SceneAction = string | { do: string; at?: string };
+/** Something a character does. */
+export type SceneAction = string | {
+  do: string;
+  /** The word of the narration it starts on. */
+  at?: string;
+  /** Whom or what it's aimed at: a character, "effect", or "left" / "right" (walking there leaves the scene). */
+  to?: string;
+  /** What is given (give). */
+  show?: string;
+};
 
 /** Something that happens in a scene besides the characters' actions (src/policies/effects.ts). */
 export interface SceneEffect {

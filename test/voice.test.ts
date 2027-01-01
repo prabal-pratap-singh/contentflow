@@ -4,7 +4,7 @@ import { captionsFor } from '../src/agents/audioGenerator.js';
 import { sceneLength } from '../src/agents/voiceRecorder.js';
 import type { Scene, SceneEffect, SpokenWord } from '../src/core/types.js';
 import { effectsProblem, startOf, timeOf, timedEffects } from '../src/policies/effects.js';
-import { startsOf } from '../src/policies/shots.js';
+import { actionListOf, startsOf } from '../src/policies/shots.js';
 import { spreadWords, wordsFrom } from '../src/services/tts/tts.js';
 
 const words: SpokenWord[] = ['Look', 'up—there’s', 'a', 'Rainbow,', 'right', 'there!'].map((text, i) => ({ text, start: i, end: i + 0.8 }));
@@ -46,7 +46,7 @@ test('a scene is as long as its speech, in whole frames, with time to see a late
 
 test('actions and effects start on their word', () => {
   const s = scene({ actions: { Ana: ['talk', { do: 'point', at: 'rainbow' }] }, effects: [{ effect: 'rain', until: 'a' }, { effect: 'rainbow', at: 'rainbow' }] });
-  assert.deepEqual(startsOf(s, 'Ana', words), [null, 2.85]);
+  assert.deepEqual(startsOf(actionListOf(s, 'Ana'), words), [null, 2.85]);
   assert.deepEqual(timedEffects(s, words), [{ effect: 'rain', start: 0, end: 2.8 }, { effect: 'rainbow', start: 2.85, end: undefined }]);
 });
 

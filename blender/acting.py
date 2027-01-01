@@ -14,6 +14,19 @@ BLEND = 0.35  # seconds it takes to go from one action over into the next
 WEIGHT = {"talk": 1.5, "sit-talk": 1.5, "fix": 1.5, "phone": 1.3, "stagger": 0.8}
 
 
+class Do(str):
+    """An action with what it's aimed at (interact.py)."""
+
+    def __new__(cls, name, to=None, show=None):
+        do = super().__new__(cls, name)
+        do.to, do.show = to, show
+        return do
+
+
+def same(a, b):
+    return a == b and getattr(a, "to", None) == getattr(b, "to", None)
+
+
 def schedule(actions, frames, fps, starts=None):
     """[(action, first frame, last frame, speed), …]. What doesn't fit in the scene is left out.
 
@@ -21,7 +34,7 @@ def schedule(actions, frames, fps, starts=None):
     is before, between and after the others."""
     seconds = frames / fps
     starts = [*(starts or []), *[None] * len(actions)]
-    wanted = [(a, at) for i, (a, at) in enumerate(zip(actions, starts)) if i == 0 or a != actions[i - 1] or at is not None]
+    wanted = [(a, at) for i, (a, at) in enumerate(zip(actions, starts)) if i == 0 or not same(a, actions[i - 1]) or at is not None]
     wanted = wanted or [("idle", None)]
     if wanted[0][1] is not None and wanted[0][1] >= SHORTEST:
         wanted.insert(0, ("idle", None))  # until it's time
@@ -138,7 +151,7 @@ def own_motion(action, seconds):
     if action == "jump":
         return 0.0, abs(math.sin(t * 3)) * 0.8, 0.0
     if action in ("walk", "run"):
-        return math.sin(t * 0.8) * 0.6, abs(math.sin(t * 8)) * 0.08, 0.0
+        return 0.0, abs(math.sin(t * 8)) * 0.08, math.sin(t * 8) * 0.09  # it hops along
     if action in ("wave", "dance"):
         return 0.0, 0.0, math.sin(t * 6) * 0.25
     if action == "look-around":

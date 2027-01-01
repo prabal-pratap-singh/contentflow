@@ -9,17 +9,17 @@ const MIN_SHOT_SECONDS = 1.6;
 const SPEAKING = /talk|speak|explain/;
 
 /** A character's actions as a list, each with the word it starts on, if any; older scripts have a single verb. */
-function written(scene: Scene, character: string): { do: string; at?: string }[] {
+export function actionListOf(scene: Scene, character: string): { do: string; at?: string; to?: string; show?: string }[] {
   const list = [scene.actions?.[character] ?? []].flat() as SceneAction[];
   const all = list.map((a) => (typeof a === 'string' ? { do: a } : a)).filter((a) => typeof a?.do === 'string' && a.do.trim());
   return all.length ? all : [{ do: 'idle' }];
 }
 
-export const actionsOf = (scene: Scene, character: string): string[] => written(scene, character).map((a) => a.do);
+export const actionsOf = (scene: Scene, character: string): string[] => actionListOf(scene, character).map((a) => a.do);
 
 /** When each action starts, in seconds; null for those that aren't tied to a word. */
-export const startsOf = (scene: Scene, character: string, words: SpokenWord[]): (number | null)[] =>
-  written(scene, character).map((a) => startOf(a.at, words) ?? null);
+export const startsOf = (actions: { at?: string }[], words: SpokenWord[]): (number | null)[] =>
+  actions.map((a) => startOf(a.at, words) ?? null);
 
 /**
  * The shots to film a scene with. Takes the script's own, without what can't be filmed (unknown views or

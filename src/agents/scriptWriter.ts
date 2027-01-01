@@ -3,6 +3,7 @@ import type { ContentBrief, SceneEffect, Script } from '../core/types.js';
 import { CONTENT_POLICY } from '../policies/platformGuidelines.js';
 import { VIDEO_STYLES } from '../policies/videoStyles.js';
 import { EFFECTS, MAX_EFFECTS, MAX_LABEL, SHAPES, effectsProblem } from '../policies/effects.js';
+import { targetsProblem } from '../policies/continuity.js';
 import { SCENE_SETTINGS, SETTING_NAMES, TIMES_OF_DAY } from '../policies/sceneSettings.js';
 import { listMusicChoices, type GenreMoods } from '../services/musicLibrary.js';
 
@@ -22,12 +23,20 @@ Rules:
 - Characters must be ORIGINAL. Never use real game characters, mascots, brands or real people.
 - Every visual must be achievable with a few 3D characters, a simple environment and basic actions
   (idle, walk, run, wave, talk, jump, point, dance, sit, look-around; people can also nod, shake-head,
-  fold-arms, crouch, sneak, push, pick-up, throw, eat, phone, plant, harvest, fix, get-up).
+  fold-arms, crouch, sneak, push, pick-up, throw, give, eat, phone, plant, harvest, fix, get-up).
 - Give each character 1–3 actions per scene, in the order they happen; about one per 2–3 seconds
   (e.g. walk, look-around, talk). They follow the narration: who speaks or explains ends with talk. They share the
   scene's time, so a 3 s scene has room for one or two. get-up starts lying down, so it can only come first.
 - An action that belongs to a word starts on it: { "do": "point", "at": "rainbow" }, with "at" copied from that
   scene's narration. Use it for gestures and reactions (point, jump, nod, throw), not for every action.
+- Characters do things WITH each other. Aim an action with "to": { "do": "talk", "to": "<name>" } looks at that character,
+  { "do": "point", "to": "effect" } points at the effect, { "do": "walk", "to": "<name>" } goes up to them,
+  { "do": "give", "to": "<name>", "show": "<object>" } hands something over. Who explains something to the viewer
+  talks without "to". Others look at the speaker and at new effects by themselves.
+- Connect the scenes: each one follows from what happened before, with one goal or question running through the video.
+  To go somewhere else, end the scene with { "do": "walk", "to": "right" }: the character leaves and walks into the next
+  scene from the other side by itself. Stay in one setting for at least two scenes unless the story moves, and give the
+  characters a reason to move. Rain and rainbows last as long as the place stays the same.
 - Show what the narration is about with effects from the list below, 0–${MAX_EFFECTS} per scene and in most scenes at least one.
   Each starts "at" the word that names it, so the viewer sees it when they hear it. Introduce an object before a
   light-beam, arrow or sparkles that belong to it. Effects above the characters are only seen in a wide shot.
@@ -49,7 +58,7 @@ function schema(withMusic: boolean) {
   "hook": string,
   "characters": [{ "name": string, "description": string, "kind": string }],
   "scenes": [{ "id": "s1", "durationSec": number, "narration": string, "visual": string,
-               "characters": string[], "actions": { "<character name>": ["<action>" | { "do": "<action>", "at": "<word>" }, ...] },
+               "characters": string[], "actions": { "<character name>": ["<action>" | { "do": "<action>", "at"?: "<word>", "to"?: "<character name>"|"effect"|"left"|"right", "show"?: string }, ...] },
                "effects": [{ "effect": string, "at": "<word of the narration>", "until"?: "<word>",
                              "on"?: "left"|"center"|"right"|"<character name>", "show"?: string, "label"?: string, "split"?: boolean }],
                "shots": [{ "view": "wide"|"medium"|"close-up", "on": "<character name, not for wide>",
@@ -142,8 +151,8 @@ function validateScript(s: Omit<Script, 'version'>, brief: ContentBrief): string
     const wps = sc.narration.split(/\s+/).length / sc.durationSec;
     if (wps < 1.6 || wps > 3.4) return `${sc.id}: narration pace ${wps.toFixed(1)} words/s — keep it between 1.6 and 3.4 (adjust durationSec or the line)`;
   }
-  const effects = s.scenes.map(effectsProblem).filter(Boolean);
-  if (effects.length) return effects.join('; ');
+  const details = s.scenes.flatMap((sc) => [effectsProblem(sc), targetsProblem(sc)]).filter(Boolean);
+  if (details.length) return details.join('; ');
   const total = totalDuration(s);
   if (Math.abs(total - brief.targetDurationSec) > brief.targetDurationSec * 0.25) {
     return `total duration ${total}s is too far from target ${brief.targetDurationSec}s`;
@@ -190,7 +199,7 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
     total += durationSec;
     scenes.push({
       id: `s${i + 1}`, durationSec, narration: b.narration, visual: b.visual, characters: chars,
-      actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? [b.act, 'talk'] : ['idle', 'talk']])),
+      actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? [b.act === 'point' ? { do: 'point', to: 'effect' } : b.act, 'talk'] : ['idle', { do: 'talk', to: hero.name }]])),
       shots: [{ view: 'wide', move: b.cam as 'static' }, { view: i % 3 ? 'medium' : 'close-up', on: chars[chars.length - 1], move: 'push-in' }], onScreenText: b.text,
       effects: b.fx,
       setting: i === 3 ? 'beach' : home, timeOfDay: i === 4 ? 'sunset' : 'day',

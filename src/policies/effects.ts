@@ -60,6 +60,8 @@ export function startOf(phrase: string | undefined, words: SpokenWord[]): number
 export interface TimedEffect extends Omit<SceneEffect, 'at' | 'until'> {
   start: number;
   end?: number;
+  /** It was there before the scene began, so it doesn't appear again. */
+  already?: boolean;
 }
 
 export function timedEffects(scene: Scene, words: SpokenWord[]): TimedEffect[] {

@@ -22,6 +22,7 @@ AIM = Vector((0, 1, 0.8))
 
 SHORTEST = 1.3  # seconds
 NEAR = {"medium": 55, "close-up": 75}  # lenses for the nearer views: longer ones don't distort faces
+FACING = 35  # degrees that the camera goes round to the side for the face of a fish
 # How far out of focus the distance is, in thousandths of the picture's height.
 BLUR = {"wide": 7, "medium": 12, "close-up": 16}
 
@@ -72,7 +73,20 @@ def near(view, subject, blocked):
         half = max(1.3 * head, 0.38 * height) if upright else max(1.5 * head, 0.62 * height)
     half += subject["travel"] / 2  # the head moves: a jump, a bow
     spot = subject["at"] + Vector((0, 0, (0.45 if upright else 0.1) * head))
-    if subject["body"] and view == "medium":
+    yaws = {"medium": -13, "close-up": 9}
+    side = -1 if subject["at"].x > 0.05 else 1  # the two views come from different sides, so a cut between them doesn't look like a jump
+    yaw = yaws[view] * side
+    if subject["face"] and view == "close-up":
+        # from the side that it looks to, or the nearer eye hides the rest of the face
+        yaw = max(-FACING, min(FACING, 0.6 * math.degrees(subject["heading"])))
+        c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+        across = [p.x * c + p.y * s for p in subject["face"]]
+        low, high = min(p.z for p in subject["face"]), max(p.z for p in subject["face"])
+        half = max((max(across) - min(across)) / 2 * 16 / 9 / FILL, (high - low) / 2 / 0.6, 0.16 * height)
+        middle, depth = (min(across) + max(across)) / 2, sum(p.y * c - p.x * s for p in subject["face"]) / len(subject["face"])
+        spot = Vector((middle * c - depth * s, middle * s + depth * c, (low + high) / 2))
+        aim = spot - Vector((0, 0, 0.12 * half))
+    elif subject["body"] and view == "medium":
         low, high = (Vector(f(p[k] for p in subject["body"]) for k in range(3)) for f in (min, max))
         half = max((high.z - low.z) / 2, (high.x - low.x) / 2 * 16 / 9) / 0.75
         aim = (low + high) / 2 - Vector((0, 0, 0.15 * half))
@@ -82,9 +96,7 @@ def near(view, subject, blocked):
     distance = half * 2 * lens / SENSOR
     if distance < 1.6:  # small ones: from further away with a longer lens, not with the camera on their nose
         distance, lens = 1.6, 1.6 * SENSOR / 2 / half
-    # the two views come from different sides, so a cut between them doesn't look like a jump
-    side = -1 if subject["at"].x > 0.05 else 1
-    yaw, up = (-13 if view == "medium" else 9) * side, 0.06 * distance
+    up = 0.06 * distance
 
     def hidden(turn, height):
         turn = math.radians(turn)
@@ -92,7 +104,8 @@ def near(view, subject, blocked):
         return blocked(eye, spot, head)
 
     # from another side, or from a bit higher, when something stands in the way
-    places = [(a, h) for h in (up, 0.3 * distance) for a in (yaw, -yaw, 0, 2 * yaw, -2 * yaw)]
+    turns = (yaw, 0.6 * yaw, 1.3 * yaw) if subject["face"] and view == "close-up" else (yaw, -yaw, 0, 2 * yaw, -2 * yaw)
+    places = [(a, h) for h in (up, 0.3 * distance) for a in turns]
     yaw, up = min(places, key=lambda p: hidden(*p))
     return dict(aim=aim, distance=distance, lens=lens, up=up, yaw=math.radians(yaw), push=1.16, orbit=math.radians(7), pan=0.12 * half)
 
