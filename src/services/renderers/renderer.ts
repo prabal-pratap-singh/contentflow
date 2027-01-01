@@ -27,7 +27,7 @@ export interface SceneSpec {
   /** Which Blender set to build (src/policies/sceneSettings.ts). Missing → meadow. */
   setting?: SceneSetting;
   timeOfDay?: TimeOfDay;
-  /** EEVEE samples per frame (quality vs time). Missing → 32, or 16 in rooms (render_scene.py). */
+  /** EEVEE samples per frame (quality vs time). Missing → 32, 16 in rooms, 20 in the meadow (render_scene.py). */
   samples?: number;
   camera: string;
   onScreenText?: string;

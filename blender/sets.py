@@ -13,6 +13,7 @@ every name in that file, so a mismatch fails there).
 
 Trees, palms, cacti, rocks, bushes and mushrooms come from assets/props/nature.blend, buildings
 and cars from city.blend, furniture and park pieces from furniture.blend (see build_props.py).
+The meadow is in meadow.py, with its models in meadow.blend (see build_meadow.py).
 Everything else is primitives, procedural materials and a few geometry-node scatters, so
 every frame stays cheap enough for the render budget.
 
@@ -927,26 +928,8 @@ def stage_disc(color_a, color_b, radius=4.0, height=0.0):
 # ---------------------------------------------------------------------------
 
 def meadow(tod):
-    world_sky(tod)
-    lights(tod)
-    if _blocky:
-        block_ground("#5fae3b", "#7a5230")
-        block_flowers()
-    else:
-        g = ground("#5aa83f", "#86c95a", hills=2.5)
-        grass(density=55)
-        flowers(density=1.0)
-    for x, y in scatter_xy(9, (-22, 22), (8, 30)):
-        tree(x, y)
-    for x, y in scatter_xy(6, (-12, 12), (-3, 12)):
-        rock(x, y, 0.6)
-    if not _blocky:
-        for x, y in scatter_xy(7, (-14, 14), (3, 16)):
-            bush(x, y)
-    if tod != "night":
-        drifting_clouds(5, (12, 18), (40, 60), 0.4)
-    else:
-        fireflies()
+    import meadow as modelled  # has a file of its own: it shares little with the other sets
+    modelled.build(tod)
 
 
 def forest(tod):
