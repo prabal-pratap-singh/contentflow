@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import type { RealSize, VideoStyle } from '../../core/types.js';
+import type { RealSize, Shot, VideoStyle } from '../../core/types.js';
 import type { SceneSetting, TimeOfDay } from '../../policies/sceneSettings.js';
 import { INTERMEDIATE_X264, ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
 
@@ -9,7 +9,7 @@ export interface SceneActor {
   modelPath: string; // local .glb
   /** Real size: actors are shown in proportion to each other. Missing → an adult's height. */
   size?: RealSize;
-  action: string; // idle | walk | wave | talk | jump | ...
+  actions: string[]; // one after the other: idle | walk | wave | talk | jump | ...
   /** Normalised stage position, x in [-1,1] (left→right), z depth in [0,1]. */
   position: { x: number; z: number };
 }
@@ -27,9 +27,12 @@ export interface SceneSpec {
   /** Which Blender set to build (src/policies/sceneSettings.ts). Missing → meadow. */
   setting?: SceneSetting;
   timeOfDay?: TimeOfDay;
-  /** EEVEE samples per frame (quality vs time). Missing → 32, 16 in rooms, 20 in nature (render_scene.py). */
+  /** EEVEE samples per frame (quality vs time). Missing → depends on the setting (render_scene.py). */
   samples?: number;
+  /** Camera move when there are no `shots`. */
   camera: string;
+  /** The shots of the scene, in order; they share its time (blender/shots.py). */
+  shots?: Shot[];
   onScreenText?: string;
   /** Full natural-language shot description — used by AI video renderers. */
   prompt: string;
@@ -55,7 +58,7 @@ export class BlenderRenderer implements SceneRenderer {
     const specPath = outPath.replace(/\.mp4$/, '.scene.json');
     await writeFile(specPath, JSON.stringify({ ...spec, out: resolve(outPath) }, null, 2));
     await run(this.bin, ['-b', '--factory-startup', '-P', resolve('blender/render_scene.py'), '--', resolve(specPath)], {
-      timeoutMs: 30 * 60_000,
+      timeoutMs: 60 * 60_000, // one scene; two render at the same time
     });
   }
 }
@@ -112,7 +115,7 @@ export class MockRenderer implements SceneRenderer {
     await mkdir(dirname(outPath), { recursive: true });
     const [a, b] = STYLE_COLORS[spec.style];
     const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, '’').replace(/:/g, '\\:').replace(/%/g, '\\%').replace(/,/g, '\\,');
-    const cast = spec.actors.map((x) => `${x.name} (${x.action})`).join('  ·  ') || 'no characters';
+    const cast = spec.actors.map((x) => `${x.name} (${x.actions.join(', ')})`).join('  ·  ') || 'no characters';
     const text = Math.min(spec.size, (spec.width ?? spec.size) * 1.4); // so long lines fit a narrow frame
     const lines = [
       `drawtext=text='${esc(`${spec.style.toUpperCase()} · ${spec.sceneId}`)}':fontcolor=white:fontsize=${text / 18}:x=(w-tw)/2:y=h*0.30`,

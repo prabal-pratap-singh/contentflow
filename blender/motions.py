@@ -48,6 +48,11 @@ def load():
     return _data
 
 
+def length(motion):
+    """Seconds that a movement takes at its normal speed."""
+    return (len(load()[f"{motion}/hips"]) - 1) / FPS
+
+
 FINGERS = {"Index": "index", "Middle": "middle", "Ring": "ring", "Pinky": "pinky", "Thumb": "thumb"}
 
 

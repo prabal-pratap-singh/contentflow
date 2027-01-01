@@ -15,7 +15,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { config } from '../config.js';
-import type { RealSize, VideoStyle } from '../core/types.js';
+import type { RealSize, Shot, VideoStyle } from '../core/types.js';
 import { BODY_NAMES, parseStyle, type Body } from '../policies/videoStyles.js';
 import { SETTING_NAMES, type SceneSetting, type TimeOfDay } from '../policies/sceneSettings.js';
 import { ffmpeg, hasBinary, hasFilter, run } from '../services/ffmpeg.js';
@@ -39,9 +39,31 @@ interface Case {
   timeOfDay: TimeOfDay;
   /** Who is in it, from left to right. */
   cast: Body[];
+  /** Several actions and shots, in a clip long enough to show them all. */
+  story?: { seconds: number; actions: string[][]; shots: Shot[] };
 }
 
 const PAIR: Body[] = ['person', 'quadruped'];
+
+/** Actions that follow each other, filmed in several shots. */
+const STORIES: Case[] = [
+  {
+    name: 'story-walk-talk', style: 'cartoon', setting: 'park', timeOfDay: 'day', cast: PAIR,
+    story: { seconds: 6, actions: [['walk', 'look-around', 'talk'], ['idle', 'walk']], shots: [{ view: 'wide', move: 'push-in' }, { view: 'medium', on: 'A' }, { view: 'close-up', on: 'B', move: 'orbit' }] },
+  },
+  {
+    name: 'story-sit', style: 'cartoon', setting: 'kitchen', timeOfDay: 'day', cast: ['person'],
+    story: { seconds: 6, actions: [['walk', 'sit', 'sit-talk']], shots: [{ view: 'wide' }, { view: 'close-up', on: 'A', move: 'push-in' }] },
+  },
+  {
+    name: 'story-underwater', style: 'cartoon', setting: 'underwater', timeOfDay: 'day', cast: ['octopus', 'fish'],
+    story: { seconds: 5, actions: [['talk', 'wave'], ['swim', 'jump']], shots: [{ view: 'wide', move: 'pan-right' }, { view: 'close-up', on: 'A' }, { view: 'medium', on: 'B' }] },
+  },
+  {
+    name: 'story-blocky', style: 'roblox', setting: 'meadow', timeOfDay: 'day', cast: PAIR,
+    story: { seconds: 6, actions: [['run', 'jump', 'dance'], ['run', 'idle']], shots: [{ view: 'wide', move: 'pan-left' }, { view: 'medium', on: 'B' }, { view: 'close-up', on: 'A' }] },
+  },
+];
 
 /** Every set by day in one style, with a person and an animal (sea animals underwater). */
 function setsIn(style: VideoStyle): Case[] {
@@ -55,6 +77,7 @@ function setsIn(style: VideoStyle): Case[] {
 function allCases(): Case[] {
   return [
     ...setsIn('cartoon'),
+    ...STORIES,
     { name: 'meadow-sunset', style: 'cartoon', setting: 'meadow', timeOfDay: 'sunset', cast: ['bird', 'bug'] },
     { name: 'forest-night', style: 'cartoon', setting: 'forest', timeOfDay: 'night', cast: ['snake', 'bird'] },
     { name: 'roblox-meadow', style: 'roblox', setting: 'meadow', timeOfDay: 'day', cast: PAIR },
@@ -105,7 +128,7 @@ function parseArgs(argv: string[]): Options {
 const seconds = (start: number) => (Date.now() - start) / 1000;
 
 async function blender(script: string, specPath: string) {
-  await run(config.render.blenderBin, ['-b', '--factory-startup', '-P', resolve(script), '--', resolve(specPath)], { timeoutMs: 30 * 60_000 });
+  await run(config.render.blenderBin, ['-b', '--factory-startup', '-P', resolve(script), '--', resolve(specPath)], { timeoutMs: 60 * 60_000 });
 }
 
 /** Builds each character once per run; every case that has it reuses it. Keys: "<style>-<body>". */
@@ -124,6 +147,7 @@ async function buildCharacters(cases: Case[], dir: string) {
 
 /** The same kind of scene the pipeline renders: two actors and a camera move. */
 function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: number, fps: number): SceneSpec {
+  const walkAndTalk = [['walk'], ['talk']];
   return {
     sceneId: `smoke-${c.name}`,
     style: c.style,
@@ -131,14 +155,15 @@ function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: n
     fps,
     size,
     width: Math.round((size * config.render.masterWidth) / config.render.masterSize / 2) * 2,
-    actors: [
-      { name: 'A', modelPath: models.get(`${c.style}-${c.cast[0]}`)!, size: CHARACTERS[c.cast[0]].size, action: 'walk', position: { x: -0.35, z: 0.5 } },
-      { name: 'B', modelPath: models.get(`${c.style}-${c.cast[1]}`)!, size: CHARACTERS[c.cast[1]].size, action: 'talk', position: { x: 0.35, z: 0.5 } },
-    ],
+    actors: c.cast.map((body, i) => ({
+      name: 'AB'[i], modelPath: models.get(`${c.style}-${body}`)!, size: CHARACTERS[body].size,
+      actions: (c.story?.actions ?? walkAndTalk)[i], position: { x: c.cast.length === 1 ? 0 : i ? 0.35 : -0.35, z: 0.5 },
+    })),
     environment: c.setting,
     setting: c.setting,
     timeOfDay: c.timeOfDay,
     camera: 'orbit',
+    shots: c.story?.shots,
     prompt: '',
   };
 }
@@ -176,7 +201,7 @@ async function runCase(c: Case, models: Map<string, string>, root: string, opts:
       result.still = await grabStill(join(dir, 'frames-11.mp4'), join(dir, 'still.png'));
     } else {
       const video = join(dir, 'scene.mp4');
-      result.renderSeconds = await renderScene(sceneSpec(c, models, CELL_H, fps, fps), video);
+      result.renderSeconds = await renderScene(sceneSpec(c, models, CELL_H, Math.round((c.story?.seconds ?? 1) * fps), fps), video);
       result.still = await grabStill(video, join(dir, 'still.png'));
     }
     result.ok = true;
@@ -225,7 +250,7 @@ function report(results: CaseResult[], opts: Options, sheet: string | undefined)
       lines.push(`| ${r.name} | ${r.ok ? 'yes' : 'NO'} | ${r.startupSeconds?.toFixed(1) ?? '-'}s | ${r.secondsPerFrame?.toFixed(2) ?? '-'}s | ${est ? `${est.toFixed(1)} min` : '-'} | ${est === undefined ? '-' : est <= budget ? 'within' : 'OVER'} |`);
     }
   } else {
-    lines.push('| Case | OK | Render (1 s clip) |', '|---|---|---|');
+    lines.push('| Case | OK | Render (1 s clip, stories 5–6 s) |', '|---|---|---|');
     for (const r of results) lines.push(`| ${r.name} | ${r.ok ? 'yes' : 'NO'} | ${r.renderSeconds?.toFixed(1) ?? '-'}s |`);
   }
   for (const r of results.filter((x) => !x.ok)) lines.push('', `**${r.name} failed:**`, '```', r.error ?? '', '```');

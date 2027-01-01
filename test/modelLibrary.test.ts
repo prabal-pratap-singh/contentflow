@@ -27,7 +27,7 @@ test('matches a prefixed human kind to the imported human model', async () => {
   const generated = model('generated', 'human', 'human/adventurer', 'procedural', ['hiker']);
   const imported = model('adventurer', 'human', 'adventurer', 'library', ['adventurer', 'hiker']);
 
-  const found = await libraryWith([generated, imported]).find('human', 'human/adventurer', ['hiker']);
+  const found = await libraryWith([generated, imported]).find(['human'], 'human/adventurer', ['hiker']);
 
   assert.equal(found?.id, 'adventurer');
 });
@@ -36,7 +36,7 @@ test('uses an imported animal model for an animal character in a human-style cas
   const generated = model('generated', 'human', 'animal/fox', 'procedural', ['fox', 'playful']);
   const imported = model('fox', 'animal', 'fox', 'library', ['fox', 'canine']);
 
-  const found = await libraryWith([generated, imported]).find('human', 'animal/fox', ['fox', 'playful']);
+  const found = await libraryWith([generated, imported]).find(['animal', 'human'], 'animal/fox', ['fox', 'playful']);
 
   assert.equal(found?.id, 'fox');
 });

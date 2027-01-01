@@ -4,6 +4,7 @@ import type { CastingPlan, ContentBrief, RenderedScene, Scene, Script, VideoArti
 import { concatVideos, probe, type ProbeInfo } from '../services/ffmpeg.js';
 import type { SceneActor, SceneRenderer, SceneSpec } from '../services/renderers/renderer.js';
 import { SCENE_SETTINGS } from '../policies/sceneSettings.js';
+import { actionsOf, shotsOf } from '../policies/shots.js';
 import { VIDEO_STYLES } from '../policies/videoStyles.js';
 
 interface Input {
@@ -126,20 +127,22 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
       name,
       modelPath: models.get(name)!,
       size: casting.cast.find((c) => c.character === name)?.size,
-      action: scene.actions?.[name] ?? 'idle',
+      actions: actionsOf(scene, name),
       position: { x: n === 1 ? 0 : -0.35 + (0.7 * i) / (n - 1), z: 0.5 },
     }));
     const who = scene.characters
-      .map((c) => `${c} (${script.characters.find((x) => x.name === c)?.description ?? c}) doing "${scene.actions?.[c] ?? 'idle'}"`)
+      .map((c) => `${c} (${script.characters.find((x) => x.name === c)?.description ?? c}) doing "${actionsOf(scene, c).join(', then ')}"`)
       .join(', ');
+    const shots = shotsOf(scene);
+    const filmed = shots.map((s) => `${s.view}${s.on ? ` of ${s.on}` : ''} (${s.move ?? 'static'})`).join(', then ');
     const setting = scene.setting ?? 'meadow';
     const timeOfDay = scene.timeOfDay ?? 'day';
     const where = `${SCENE_SETTINGS[setting] ?? setting} (${timeOfDay}); ${casting.environment.description}`;
     return {
       sceneId: scene.id, style: casting.style, durationSec: scene.durationSec, fps, size, actors,
       environment: casting.environment.description, setting, timeOfDay,
-      camera: scene.camera ?? 'static', onScreenText: scene.onScreenText,
-      prompt: `3D animation: ${VIDEO_STYLES[casting.style].look}. ${scene.visual}. Characters: ${who}. Setting: ${where}. Camera: ${scene.camera ?? 'static'}. Keep subjects centred. No text, no logos.`,
+      camera: scene.camera ?? 'static', shots, onScreenText: scene.onScreenText,
+      prompt: `3D animation: ${VIDEO_STYLES[casting.style].look}. ${scene.visual}. Characters: ${who}. Setting: ${where}. Camera: ${filmed}. Keep subjects centred. No text, no logos.`,
     };
   }
 }

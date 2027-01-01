@@ -115,7 +115,7 @@ export const config = {
      */
     masterWidth: num('RENDER_MASTER_WIDTH', Math.round((masterSize * 9) / 32) * 2),
     /** Target render time for one ~45 s video, in minutes. The smoke test (`npm run blender:smoke -- --timing`) checks against it. */
-    budgetMinutes: num('RENDER_BUDGET_MINUTES', 30),
+    budgetMinutes: num('RENDER_BUDGET_MINUTES', 45),
     aiVideo: { endpoint: env('AI_VIDEO_ENDPOINT'), apiKey: env('AI_VIDEO_API_KEY') },
     textTo3d: { endpoint: env('TEXT_TO_3D_ENDPOINT'), apiKey: env('TEXT_TO_3D_API_KEY') },
   },

@@ -4,8 +4,9 @@ Render one scene from a SceneSpec JSON (written by src/services/renderers/render
     blender -b --factory-startup -P blender/render_scene.py -- scene.json
 
 Builds the scene's set (spec.setting + spec.timeOfDay, see sets.py), imports each actor's GLB,
-plays the requested animation clip (falls back to a procedural motion if the model has no
-matching clip), animates the camera and renders an H.264 MP4 with EEVEE. Targets Blender 4.x.
+plays the requested actions one after the other (acting.py; falls back to a procedural motion if the
+model has no matching clip), films them in one or more shots (shots.py) and renders an H.264 MP4 with
+EEVEE. Targets Blender 4.x.
 Actors stay inside the centre 9:16 band, which is all that is rendered by default.
 """
 import json
@@ -15,6 +16,7 @@ import random
 import sys
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 spec = json.load(open(sys.argv[sys.argv.index("--") + 1]))
@@ -61,17 +63,18 @@ if spec.get("setting") in (*ROOMS, "cave", "space", "underwater"):
 else:
     scene.view_settings.exposure = {"day": 0.15, "sunset": 0.4, "night": 2.2}.get(spec.get("timeOfDay"), 0.15)
 
-# EEVEE quality. Samples are the main cost per frame; 32 keeps a 45 s video near the
-# RENDER_BUDGET_MINUTES default (measure with `npm run blender:smoke -- --timing`).
-# Rooms have two big soft lights, whose shadows double the cost of a sample. Half the samples
-# halves their render time, for a slight grain in the shadows. Don't drop a light's shadow
-# instead: without the ceiling light's, the actors seem to float.
-# The outdoor places are dense, so a sample costs more there; 20 look the same as 32 and keep them in budget.
+# EEVEE quality. Samples are the main cost per frame; these keep a 45 s video within RENDER_BUDGET_MINUTES
+# (measure with `npm run blender:smoke -- --timing`). 20 are within about 1% of a picture with 200; going to
+# 32 costs 20 more minutes for next to nothing, and so does a denoiser for 5. Don't drop a light's shadow to
+# save time: without the ceiling light's, the actors seem to float.
 OUTDOORS = {"meadow", "forest", "riverbank", "lake", "park", "ocean", "beach", "desert", "snow", "sky", "space", "alien-planet", "farm", "cave"}
 in_room = spec.get("setting") in ROOMS
 eevee = scene.eevee
-eevee.taa_render_samples = int(spec.get("samples", 16 if in_room else 20 if spec.get("setting") in OUTDOORS else 32))
+eevee.taa_render_samples = int(spec.get("samples", 20 if in_room or spec.get("setting") in OUTDOORS else 32))
 eevee.use_shadows = True
+# Half a frame's worth of movement, like a film camera: quick movements look smooth instead of jerky.
+scene.render.use_motion_blur = True
+scene.render.motion_blur_shutter = 0.5
 if hasattr(eevee, "use_gtao"):
     eevee.use_gtao = True  # ambient occlusion: grounds characters and props
 if hasattr(eevee, "use_volumetric_shadows"):
@@ -82,8 +85,10 @@ if hasattr(eevee, "volumetric_tile_size"):
 # ---- world + set -----------------------------------------------------------
 # sets.py lives next to this script; Blender doesn't add the script's folder to the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import acting  # noqa: E402
 import motions  # noqa: E402
 import sets  # noqa: E402
+import shots  # noqa: E402
 
 setting = sets.build(
     setting=spec.get("setting"),
@@ -187,6 +192,9 @@ PER_METRE = 2.0 / ADULT  # the sets are built for people 2 units tall
 SMALLEST, CLOSE_UP, LARGEST = 0.35, 1.7, 3.4 if in_room else 4.5
 
 
+measures_of = {}  # holder → its height, its extent (what fills the picture) and how far its origin is above its feet
+
+
 def resize(cast):
     """Scales the actors to their real sizes, so they're in proportion to each other.
 
@@ -199,13 +207,14 @@ def resize(cast):
         tall, length = max(high - low, 1e-3), max(length, 1e-3)
         scale = (real["length"] / max(length, tall) if "length" in real else real.get("height", ADULT) / tall) * PER_METRE
         extent = max(length, tall) / 1.1 if holder in swimmers else max(tall, length / 1.5)
-        sizes.append((holder, scale, scale * extent, low, high))
-    biggest = max((extent for _, _, extent, _, _ in sizes), default=1.0)
+        sizes.append((holder, scale, extent, low, high))
+    biggest = max((scale * extent for _, scale, extent, _, _ in sizes), default=1.0)
     largest = min(LARGEST, 3.8) if swimmers else LARGEST  # long ones need room at the sides
     zoom = min(max(1.0, CLOSE_UP / biggest), largest / biggest)
     for holder, scale, extent, low, high in sizes:
-        scale *= max(zoom, SMALLEST / extent)
+        scale *= max(zoom, SMALLEST / (scale * extent))
         holder.scale = [scale] * 3
+        measures_of[holder] = ((high - low) * scale, extent * scale, -low * scale)
         if holder in swimmers:  # fish hang in the water instead of standing
             holder.location.z = max(SWIMMER_HEIGHT, (high - low) / 2 * scale + 0.2) - (low + high) / 2 * scale
         else:  # feet on the ground wherever the model's origin is
@@ -243,10 +252,10 @@ def find_clip(actions, name):
 
 UNDERWATER = spec.get("setting") == "underwater"
 WET = ("swim", "float")
-seats, divers = [], {}  # who sits, with where their hips are; who swims like a person: holder → movement
+seats, divers = {}, {}  # who sits, with where their hips are; who swims like a person: holder → movement
 
 
-def shared_motion(holder, armatures, action):
+def shared_motion(holder, armatures, action, speed):
     """People and creatures on two legs move with the shared library (motions.py), which has more and
     better movements than their own clips. Only a wave is their own."""
     rig = next((a for a in armatures if motions.can_play(a, action)), None)
@@ -257,23 +266,23 @@ def shared_motion(holder, armatures, action):
     motion = motions.named(action) or "float"
     if UNDERWATER:
         motion = "swim" if motion in ("walk", "run", "swim", "sneak", "push") else "float"
-        divers[holder] = motion
+        if divers.get(holder) != "swim":
+            divers[holder] = motion
     elif motion in WET:
         motion = "walk" if motion == "swim" else "idle"
-    speed = PACE[motion][1] if motion in PACE else 1.0
     # two talkers shouldn't move in step, but what happens once starts at the beginning
     start = 0 if motion in motions.ONCE else random.uniform(0, 3)
     hips = motions.play(rig, motion, fps, start=start, rate=speed)
     if motion.startswith("sit"):
-        seats.append((holder, hips))
+        seats[holder] = hips
     return True
 
 
-def seat(holder, hips):
-    """Something to sit on: a wooden stool, or a block in the blocky styles."""
+def seat(holder, hips, back):
+    """Something to sit on, `back` behind the planned place: a wooden stool, or a block in the blocky styles."""
     k = holder.scale.x
     top = hips.z * k - 0.13 * PER_METRE + holder.location.z
-    place = (holder.location.x + hips.x * k, holder.location.y + hips.y * k)
+    place = (holder.location.x + hips.x * k, holder.location.y + back + hips.y * k)
     wood = sets.material("seat", "#a8713f", rough=0.7)
     if style in ("roblox", "minecraft"):
         sets.cube("seat", (*place, top / 2), (0.62, 0.62, top), wood)
@@ -284,10 +293,10 @@ def seat(holder, hips):
         sets.cylinder("seat_leg", (place[0] + 0.19 * math.cos(a), place[1] + 0.19 * math.sin(a), (top - 0.08) / 2), (0.035, 0.035, top - 0.08), wood, verts=10)
 
 
-def play_clip(holder, armatures, actions, name):
+def play_clip(holder, armatures, actions, name, speed=1.0):
     """Loop the clip for an action. Without one, loop the idle clip, so the model isn't frozen
     in its rest pose, and return False so the caller adds root motion too."""
-    if not ("wav" in name.lower() and not UNDERWATER) and shared_motion(holder, armatures, name):
+    if not ("wav" in name.lower() and not UNDERWATER) and shared_motion(holder, armatures, name, speed):
         return True
     for a in armatures:
         if not a.animation_data:
@@ -307,48 +316,101 @@ def play_clip(holder, armatures, actions, name):
 
 
 # Walking on the spot looks odd, so whoever walks or runs comes towards the camera and is at their planned
-# place at the end. How far they come (less in a room, where the wall is close) and how fast their legs go.
-SECONDS = frames / fps
+# place at the end of it. How far they come (less in a room, where the wall is close) and how fast their legs go.
 NATURAL = {"walk": 1.5, "run": 3.4, "sneak": 0.7, "stagger": 0.6}  # units per second
 ROOM = 1.3 if in_room else 2.9
-PACE = {}
-for gait, natural in NATURAL.items():
-    way = min(natural * SECONDS, ROOM)
-    PACE[gait] = (way, min(1.0, max(0.7, way / SECONDS / natural)))
+STEP_UP = 0.5  # who is going to sit stands this far in front of the seat
+TURN = 0.45  # seconds to turn to the camera
 
 
-def approach(holder, gait):
-    y = holder.location.y
-    for f, back in ((1, PACE[gait][0]), (frames, 0.0)):
-        holder.location.y = y + back
-        holder.keyframe_insert("location", index=1, frame=f)
-    for fc in holder.animation_data.action.fcurves:
-        for point in fc.keyframe_points:
-            point.interpolation = "LINEAR"
+class Act:
+    """Everything one actor does in the scene."""
 
+    def __init__(self, holder, objects, actions, wanted):
+        self.holder, self.objects = holder, objects
+        self.parts = acting.schedule(wanted, frames, fps)
+        names = [motions.named(a) for a, *_ in self.parts]
+        armatures = [o for o in objects if o.type == "ARMATURE"]
+        on_foot = holder not in swimmers and not UNDERWATER
+        self.sits = [i for i, n in enumerate(names) if n in ("sit", "sit-talk") and on_foot and any(motions.can_play(a, "sit") for a in armatures)]
+        # walks: part → distance. Together they stay within the room there is behind the planned place.
+        self.walks = {i: NATURAL[n] * (b - a + 1) / fps for i, ((_, a, b, _), n) in enumerate(zip(self.parts, names)) if n in NATURAL and on_foot}
+        # on the way to a seat they come from the side, or they'd walk through it
+        self.entries = {i for i in self.walks if self.sits and i < self.sits[0]}
+        ahead = sum(w for i, w in self.walks.items() if i not in self.entries)
+        aside = sum(w for i, w in self.walks.items() if i in self.entries)
+        for i in self.walks:
+            if self.sits and self.sits[0] < i < self.sits[-1]:
+                self.walks[i] = 0.0  # there is one seat, so they have to stay with it
+            self.walks[i] *= min(1.0, 1.6 / aside if i in self.entries else ROOM / ahead)
+        self.alone = []  # parts for which the model has no clip
+        clips = {a: [] for a in armatures}
+        for i, (action, first, last, speed) in enumerate(self.parts):
+            if i in self.walks:
+                natural = NATURAL[names[i]] * (last - first + 1) / fps
+                speed = min(1.0, max(0.7, self.walks[i] / natural))
+            if not play_clip(holder, armatures, actions, action, speed):
+                self.alone.append(i)
+                self.walks.pop(i, None)
+            for a in armatures:
+                clips[a].append(a.animation_data.action if a.animation_data else None)
+        self.entries &= set(self.walks)
+        if len(self.parts) > 1:
+            for a, played in clips.items():
+                if any(played):
+                    acting.join(a, played, self.parts, frames, fps)
 
-def procedural(holder, action):
-    """Fallback motion on the actor root so every scene has life."""
-    x0, y0, z0 = holder.location
-    turn = holder.rotation_euler.z
-    for f in range(1, frames + 1, 3):
-        t = f / fps
-        z, rz, x = 0.0, 0.0, x0
-        if action == "jump":
-            z = abs(math.sin(t * 3)) * 0.8
-        elif action in ("walk", "run"):
-            x = x0 + math.sin(t * 0.8) * 0.6
-            z = abs(math.sin(t * 8)) * 0.08
-        elif action in ("wave", "dance"):
-            rz = math.sin(t * 6) * 0.25
-        elif action == "look-around":
-            rz = math.sin(t * 1.5) * 0.6
-        else:  # idle / talk / point
-            z = math.sin(t * 2) * 0.03
-        holder.location = (x, y0, z0 + z)
-        holder.rotation_euler.z = turn + rz
-        holder.keyframe_insert("location", frame=f)
-        holder.keyframe_insert("rotation_euler", frame=f)
+    def perform(self):
+        """Moves the actor over the stage. Called when everybody has their place."""
+        holder = self.holder
+        side = -1 if holder.location.x < 0 else 1
+        x, y, z, turn = (np.zeros(frames) for _ in range(4))
+        seated = None
+        for i, (_, first, last, _) in reversed(list(enumerate(self.parts))):
+            here = slice(first - 1, last)
+            t = np.linspace(0, 1, last - first + 1)
+            if i in self.sits:
+                seated = y[here][0]
+            elif self.sits:  # clear of the seat
+                y[here] -= STEP_UP
+            if i in self.entries:
+                x[here] += side * self.walks[i] * (1 - t)
+                x[:first - 1] += side * self.walks[i]
+                turn[here] = math.radians(-85 * side)
+            elif i in self.walks:
+                y[here] += self.walks[i] * (1 - t)
+                y[:first - 1] += self.walks[i]
+        x, y = (acting.smooth(v, fps, 0.5 if self.sits else acting.BLEND) for v in (x, y))
+        turn = acting.smooth(turn, fps, TURN)
+        weights = acting.weights_of(self.parts, frames, fps)
+        for i in self.alone:
+            action, first, _, _ = self.parts[i]
+            extra = np.array([acting.own_motion(action, (f - first + 1) / fps) for f in range(1, frames + 1)])
+            extra[:, 1] *= min(1.0, measures_of[holder][1])  # small ones jump less high
+            extra *= weights[i][:, None]
+            x, z, turn = x + extra[:, 0], z + extra[:, 1], turn + extra[:, 2]
+        self.path = [Vector(p) for p in zip(x, y, z)]
+        if seated is not None:
+            seat(holder, seats[holder], seated)
+        start, heading = holder.location.copy(), holder.rotation_euler.z
+        self.home = start
+        if any(np.ptp(v) > 1e-6 for v in (x, y, z, turn)):
+            action = bpy.data.actions.new(holder.name)
+            for k, v in enumerate((x, y, z)):
+                acting.write(action, "location", k, start[k] + v)
+            acting.write(action, "rotation_euler", 2, heading + turn)
+            holder.animation_data_create().action = action  # only now: an action without curves isn't played
+        else:
+            holder.location = start + self.path[0]
+
+    def walked(self, f):
+        """How far from the planned place in frame f, along the ground."""
+        p = self.path[min(max(f, 1), frames) - 1]
+        return Vector((p.x, p.y, 0))
+
+    def arrived(self):
+        """The frame from which the actor is in the picture (they may come in from the side)."""
+        return max((self.parts[i][2] for i in self.entries), default=1)
 
 
 def ancestors(o):
@@ -357,10 +419,14 @@ def ancestors(o):
         yield o
 
 
-def bounds(objects):
+def samples(first, last, count):
+    return sorted({round(first + (last - first) * i / (count - 1)) for i in range(count)})
+
+
+def bounds(objects, first=1, last=frames):
     """Corners of the objects' bounds, sampled over the scene so gestures and steps count too."""
     points = []
-    for f in sorted({round(1 + (frames - 1) * i / 7) for i in range(8)}):
+    for f in samples(first, last, 8):
         scene.frame_set(f)
         deps = bpy.context.evaluated_depsgraph_get()
         for o in objects:
@@ -407,15 +473,12 @@ def spread(cast):
         x += hi - lo + GAP
 
 
-cast, needs_motion, measured, walkers = [], [], [], []
+cast, measured, acts = [], [], {}
 for actor in spec["actors"]:
     holder, objects, actions, measures = import_actor(actor)
     measured.append((holder, actor.get("size") or {}, measures))
     cast.append((holder, objects))
-    if not play_clip(holder, [o for o in objects if o.type == "ARMATURE"], actions, actor["action"]):
-        needs_motion.append((holder, actor["action"]))
-    elif motions.named(actor["action"]) in PACE and holder not in swimmers and holder not in divers:
-        walkers.append((holder, motions.named(actor["action"])))
+    acts[actor["name"]] = Act(holder, objects, actions, actor.get("actions") or [actor["action"]])
 resize(measured)
 for holder, motion in divers.items():
     if motion == "swim":  # seen from the side, like the fish
@@ -423,12 +486,8 @@ for holder, motion in divers.items():
     bpy.context.view_layer.update()
     holder.location.z += (0.45 if motion == "float" else 1.1) - min(p.z for p in bounds(dict(cast)[holder]))
 spread(cast)
-for holder, hips in seats:
-    seat(holder, hips)
-for holder, gait in walkers:
-    approach(holder, gait)
-for holder, action in needs_motion:  # after spread: this motion starts from the final position
-    procedural(holder, action)
+for act in acts.values():
+    act.perform()
 
 # ---- rim light --------------------------------------------------------------
 def rim_light():
@@ -454,67 +513,97 @@ if actor_objects:  # with nothing to link to, it would light the whole set
     rim_light()
 
 # ---- camera ----------------------------------------------------------------
-LENS, SENSOR = 40, 36
-HALF_VIEW = SENSOR / 2 / LENS  # half the square frame's width, per unit of distance
-HALF_CROP = HALF_VIEW * 9 / 16  # the same for the 9:16 platform crop
-FILL = 0.9  # actors may use this much of the crop's width
-MIN_DISTANCE, MAX_DISTANCE = 5.2, 12.0
-ORBIT = math.radians(20)
-PAN = 0.25
-# Aiming below the actors' middle lifts them in the frame, clear of the captions.
-AIM = Vector((0, 1, 0.8))
+def head_of(act):
+    """The bone at the base of the head: (armature, bone name), or None."""
+    for o in act.objects:
+        if o.type == "ARMATURE":
+            heads = [b.name for b in o.data.bones if "head" in b.name.lower()]
+            if heads:
+                return o, min(heads, key=len)
+    return None
 
 
-def fit_distance(points, yaws=(0.0,), shifts=(0.0,)):
-    """Closest camera distance that keeps every actor inside the 9:16 crop."""
-    need = MIN_DISTANCE
-    for p in points:
-        x0, y0 = p.x - AIM.x, p.y - AIM.y
-        for yaw in yaws:
-            x = x0 * math.cos(yaw) + y0 * math.sin(yaw)
-            y = -x0 * math.sin(yaw) + y0 * math.cos(yaw)
-            need = max(need, (p.z - AIM.z) / (HALF_VIEW * 0.85) - y)  # tall ones: keep the head in
-            for s in shifts:
-                need = max(need, abs(x - s) / (HALF_CROP * FILL) - y)
-    return min(need, MAX_DISTANCE)
+def head_width(act, rig, bone):
+    """How wide the head is, hair and hat included: everything that hangs on its bone."""
+    xs = []
+    for o in act.objects:
+        group = o.vertex_groups.get(bone) if o.type == "MESH" and o.find_armature() == rig else None
+        if group:
+            place = act.holder.matrix_world.inverted() @ o.matrix_world
+            xs += [(place @ v.co).x for v in o.data.vertices if any(g.group == group.index and g.weight > 0.5 for g in v.groups)]
+    return (max(xs) - min(xs)) * act.holder.scale.x if xs else 0.0
 
 
-move = spec.get("camera", "static")
-distance = fit_distance(
-    bounds(actor_objects),
-    yaws=(-ORBIT, 0.0, ORBIT) if move == "orbit" else (0.0,),
-    shifts=(-PAN, PAN) if move in ("pan-left", "pan-right") else (0.0,),
-)
-print(f"camera {move} distance {distance:.2f}")
+def subject(act, first, last):
+    """What the nearer views need to know about an actor: where the head is during the shot, how big it is
+    and how much it moves. `at` is without the distance walked, which the camera follows."""
+    height, extent, origin = measures_of[act.holder]
+    upright = any(o.type == "ARMATURE" and motions.skeleton(o) for o in act.objects)
+    found, spots = head_of(act), []
+    for f in samples(first, last, 7):
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        if found:
+            rig, bone = found
+            spots.append(rig.matrix_world @ rig.pose.bones[bone].head - act.walked(f))
+        else:  # no head to be found: its upper half
+            spots.append(act.holder.matrix_world.translation - act.walked(f) + Vector((0, 0, height * 0.6)))
+    size, width = 0.3 * extent, 0.0
+    if found:
+        rig, bone = found
+        base = origin + act.holder.scale.z * (act.holder.matrix_world.inverted() @ rig.matrix_world @ rig.data.bones[bone].head_local).z
+        size = min(0.6 * height, max(height - base, 0.12 * extent))
+        width = head_width(act, rig, bone)
+    low, high = min(p.z for p in spots), max(p.z for p in spots)
+    at = sum(spots, Vector()) / len(spots)
+    body = []
+    if not upright:
+        for f in samples(first, last, 12):
+            body += [p - act.walked(f) for p in bounds(act.objects, f, f)]
+    return dict(at=Vector((at.x, at.y, (low + high) / 2)), body=body, head_size=size, head_width=width, extent=height if upright else extent,
+                travel=max(high - low, 1.2 * (max(p.x for p in spots) - min(p.x for p in spots))), upright=upright)
 
-target = bpy.data.objects.new("target", None)
-scene.collection.objects.link(target)
-target.location = AIM
-rig = bpy.data.objects.new("cam_rig", None)
-scene.collection.objects.link(rig)
-rig.location = AIM
-bpy.ops.object.camera_add()
-cam = bpy.context.object
-cam.parent = rig
-cam.location = (0, -distance, 0.6)
-cam.data.lens = LENS
-cam.data.sensor_width = SENSOR
-c = cam.constraints.new("TRACK_TO")
-c.target = target
-c.track_axis, c.up_axis = "TRACK_NEGATIVE_Z", "UP_Y"
-scene.camera = cam
 
-if move == "push-in":
-    cam.location.y = -distance * 1.35; cam.keyframe_insert("location", frame=1)
-    cam.location.y = -distance; cam.keyframe_insert("location", frame=frames)
-elif move == "orbit":
-    rig.rotation_euler.z = -ORBIT; rig.keyframe_insert("rotation_euler", frame=1)
-    rig.rotation_euler.z = ORBIT; rig.keyframe_insert("rotation_euler", frame=frames)
-elif move in ("pan-left", "pan-right"):
-    s = 1 if move == "pan-right" else -1
-    for o in (rig, target):
-        o.location.x = -PAN * s; o.keyframe_insert("location", frame=1)
-        o.location.x = PAN * s; o.keyframe_insert("location", frame=frames)
+beats = sorted({first for act in acts.values() for _, first, _, _ in act.parts[1:]})
+everybody = list(acts.values())
+
+
+def middle(f):
+    """Where the actors are, for the focus."""
+    return sum((a.home + a.walked(f) for a in everybody), Vector()) / len(everybody) if everybody else shots.AIM
+
+
+def in_the_way(act, first, last):
+    """→ blocked(frame): how much of the actor's head is hidden from a camera position by something else."""
+    mine = {o.name for o in act.objects}
+
+    def blocked(eye, spot, size):
+        hidden = 0
+        for f in samples(first, last, 3):
+            scene.frame_set(f)
+            deps = bpy.context.evaluated_depsgraph_get()
+            start = eye + act.walked(f)
+            for dx, dz in ((0, 0), (-0.3, 0), (0.3, 0), (0, 0.35), (0, -0.35), (-0.3, -0.5), (0.3, -0.5)):
+                way = spot + act.walked(f) + Vector((dx * size, -0.4 * size, dz * size)) - start
+                hit, _, _, _, what, _ = scene.ray_cast(deps, start, way.normalized(), distance=way.length)
+                hidden += hit and what.name not in mine
+        return hidden
+
+    return blocked
+
+
+for number, (shot, first, last) in enumerate(shots.plan(spec.get("shots") if acts else None, spec.get("camera", "static"), frames, fps, beats)):
+    view, move = shot.get("view", "wide"), shot.get("move") or "static"
+    star = acts.get(shot.get("on")) or next(iter(everybody), None)
+    if view not in shots.NEAR:
+        # somebody who comes in from the side is allowed to start outside the picture
+        seen = [p for act in everybody for p in bounds(act.objects, min(max(first, act.arrived()), last), last)]
+        shots.film(scene, number, first, last, "wide", move, shots.wide(seen, move), lambda f: Vector(), middle)
+    else:
+        what = subject(star, first, last)
+        face = what["at"] - Vector((0, 0.35 * what["head_size"], 0))
+        shots.film(scene, number, first, last, view, move, shots.near(view, what, in_the_way(star, first, last)), star.walked, lambda f: face + star.walked(f))
+scene.frame_set(1)
 
 # Blender's default shadow maps are finer than the picture can show
 for light in bpy.data.lights:

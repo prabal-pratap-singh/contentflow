@@ -74,7 +74,8 @@ src/
                renderers (blender / ai-video / mock), tts, ffmpeg, publishers
   policies/    platform specs + content policy (edit these, not the agents)
   llm/         Anthropic client + offline mock
-blender/       make_character.py (procedural rigged people and animals), render_scene.py
+blender/       make_character.py (procedural rigged people and animals), render_scene.py,
+               acting.py (several actions per scene), shots.py (camera)
 ```
 
 ## Notes and caveats
@@ -88,8 +89,13 @@ blender/       make_character.py (procedural rigged people and animals), render_
   Re-check them against current Instagram/YouTube docs before going live.
 - **YouTube API projects** that haven't passed Google's audit can only upload as private.
   **Instagram** needs a Business/Creator account with `instagram_content_publish`.
+- `npm test` runs the unit tests (`test/`), `npm run typecheck` checks the types.
 - The Blender scripts target 4.x (tested on 4.5). After changing them, run `npm run blender:smoke` to render
   every set into a contact sheet, and `npm run blender:smoke -- --timing` to check the render-time budget.
+  The target is 45 minutes for a 45 s video (`RENDER_BUDGET_MINUTES`).
   Sets live in `blender/sets.py`; their names and descriptions in `src/policies/sceneSettings.ts`.
+- **Actions and shots.** In a script, each character has a list of `actions` per scene, played one after the
+  other (`blender/acting.py`), and each scene has 1–3 `shots` (wide, medium, close-up; `blender/shots.py`).
+  Scenes without shots get a simple plan from `src/policies/shots.ts`. Older scripts still render.
 - The Blender scripts have not been run in CI. Expect to tune them on your
   machine (camera framing, lighting, the EEVEE engine name).

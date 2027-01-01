@@ -1,0 +1,121 @@
+"""
+Several actions in one scene: when each one happens (`schedule`) and one smooth movement made of them (`join`).
+"""
+import math
+
+import bpy
+import numpy as np
+
+import motions
+
+SHORTEST = 1.3  # seconds: a shorter action can't be recognised
+BLEND = 0.35  # seconds it takes to go from one action over into the next
+# How much of the scene an action gets compared with the others. What happens once takes its own time.
+WEIGHT = {"talk": 1.5, "sit-talk": 1.5, "fix": 1.5, "phone": 1.3, "stagger": 0.8}
+
+
+def schedule(actions, frames, fps):
+    """[(action, first frame, last frame, speed), …]. What doesn't fit in the scene is left out."""
+    seconds = frames / fps
+    actions = [a for i, a in enumerate(actions) if i == 0 or a != actions[i - 1]] or ["idle"]
+    actions = actions[:max(1, int(seconds / SHORTEST))]
+    if len(actions) == 1:
+        return [(actions[0], 1, frames, 1.0)]
+    share = seconds / len(actions)
+    names = [motions.named(a) for a in actions]
+    own = [min(max(motions.length(n), SHORTEST), share * 1.4) if n in motions.ONCE else None for n in names]
+    left = seconds - sum(o for o in own if o)
+    weights = [WEIGHT.get(n, 1.0) for n in names]
+    loose = sum(w for w, o in zip(weights, own) if o is None)
+    lengths = [o if o is not None else left * w / loose for w, o in zip(weights, own)]
+    k = seconds / sum(lengths)  # when everything happens once, it's stretched to fill the scene
+    parts, at = [], 0.0
+    for action, name, length in zip(actions, names, lengths):
+        first, at = at, at + length * k
+        # a long one is played faster, so that it's finished in time
+        speed = min(3.0 if name == "get-up" else 1.5, max(1.0, motions.length(name) / (length * k))) if name in motions.ONCE else 1.0
+        parts.append((action, round(first * fps) + 1, round(at * fps), speed))
+    return parts
+
+
+def weights_of(parts, frames, fps):
+    """How much each part counts in every frame: 1 within it, going over into the next around the border."""
+    f = np.arange(1, frames + 1)
+    half = BLEND * fps / 2
+    rising = [np.ones(frames)]
+    for _, first, _, _ in parts[1:]:
+        t = np.clip((f - first + half) / (2 * half), 0, 1)
+        rising.append(t * t * (3 - 2 * t))
+    return [r * (1 - (rising[i + 1] if i + 1 < len(rising) else 0)) for i, r in enumerate(rising)]
+
+
+def join(rig, clips, parts, frames, fps):
+    """Gives the rig one action that plays the clips one after the other, each from its own start."""
+    weights = weights_of(parts, frames, fps)
+    channels = {}
+    for i, clip in enumerate(clips):
+        for curve in clip.fcurves if clip else ():
+            channels.setdefault(curve.data_path, {}).setdefault(curve.array_index, {})[i] = curve
+    action = bpy.data.actions.new("joined")
+    for path, axes in channels.items():
+        turn = path.endswith("rotation_quaternion")
+        indices = range(4) if turn else sorted(axes)
+        total = np.zeros((frames, len(indices)))
+        for i, (weight, (name, first, _, _)) in enumerate(zip(weights, parts)):
+            used = np.nonzero(weight)[0]
+            rest = [1.0 if path.endswith("scale") or (turn and k == 0) else 0.0 for k in indices]
+            values = np.zeros((len(used), len(indices)))
+            once = motions.named(name) in motions.ONCE
+            for column, k in enumerate(indices):
+                curve = axes.get(k, {}).get(i)
+                if curve is None:
+                    values[:, column] = rest[column]
+                else:
+                    at = used + 2 - first
+                    values[:, column] = [curve.evaluate(float(max(1, a) if once else a)) for a in at]
+            if turn:  # q and -q are the same turn: stay on the side of what's there already
+                for row, f in enumerate(used):
+                    before = total[f] if np.any(total[f]) else values[row - 1] if row else values[row]
+                    if np.dot(values[row], before) < 0:
+                        values[row] *= -1
+            total[used] += weight[used, None] * values
+        if turn:
+            total /= np.maximum(np.linalg.norm(total, axis=1, keepdims=True), 1e-6)
+            for f in range(1, frames):
+                if np.dot(total[f], total[f - 1]) < 0:
+                    total[f] *= -1
+        for column, k in enumerate(indices):
+            write(action, path, k, total[:, column])
+    rig.animation_data.action = action
+
+
+def write(action, path, index, values):
+    """A curve with a value for every frame."""
+    curve = action.fcurves.new(path, index=index)
+    curve.keyframe_points.add(len(values))
+    curve.keyframe_points.foreach_set("co", np.column_stack([np.arange(1, len(values) + 1), values]).ravel())
+    curve.keyframe_points.foreach_set("interpolation", [1] * len(values))  # linear
+    curve.update()
+
+
+def smooth(values, fps, seconds=BLEND):
+    """Rounds off the corners of a path, so that nobody starts or stops at once. The ends go straight on."""
+    half = max(1, int(seconds * fps / 2))
+    if len(values) <= half + 1:
+        return values
+    wide = np.pad(values, half, mode="reflect", reflect_type="odd")
+    return np.convolve(wide, np.ones(2 * half + 1) / (2 * half + 1), mode="valid")
+
+
+def own_motion(action, seconds):
+    """Movement of the whole body for a model that has no clip for the action: (sideways, up, turn)."""
+    t = seconds
+    if action == "jump":
+        return 0.0, abs(math.sin(t * 3)) * 0.8, 0.0
+    if action in ("walk", "run"):
+        return math.sin(t * 0.8) * 0.6, abs(math.sin(t * 8)) * 0.08, 0.0
+    if action in ("wave", "dance"):
+        return 0.0, 0.0, math.sin(t * 6) * 0.25
+    if action == "look-around":
+        return 0.0, 0.0, math.sin(t * 1.5) * 0.6
+    return 0.0, math.sin(t * 2) * 0.03, 0.0  # idle, talk, point

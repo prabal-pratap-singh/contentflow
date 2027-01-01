@@ -9,6 +9,16 @@ export type VideoStyle = 'cartoon' | 'roblox' | 'minecraft';
 /** The folders of the model library. Cartoon videos use both animal and human. */
 export type ModelGroup = 'animal' | 'human' | 'blocky' | 'roblox' | 'minecraft';
 
+export type CameraMove = 'static' | 'push-in' | 'orbit' | 'pan-left' | 'pan-right';
+/** One camera shot within a scene. */
+export interface Shot {
+  /** Everybody in the picture, one character from about the waist up, or its face. */
+  view: 'wide' | 'medium' | 'close-up';
+  /** Whom a medium shot or close-up shows. */
+  on?: string;
+  move?: CameraMove;
+}
+
 export interface ContentBrief {
   topic: string;
   audience?: string;
@@ -28,9 +38,12 @@ export interface Scene {
   visual: string;
   /** Character names referenced in this scene (must exist in Script.characters). */
   characters: string[];
-  /** Short animation verbs for each character, e.g. { "Ollie": "wave" } */
-  actions?: Record<string, string>;
-  camera?: 'static' | 'push-in' | 'orbit' | 'pan-left' | 'pan-right';
+  /** What each character does, one after the other, e.g. { "Ollie": ["walk", "look-around", "talk"] }. Older scripts have one verb. */
+  actions?: Record<string, string | string[]>;
+  /** Camera move of a scene without `shots` (older scripts). */
+  camera?: CameraMove;
+  /** The shots of the scene, in order. Missing → planned by src/policies/shots.ts. */
+  shots?: Shot[];
   onScreenText?: string;
   /** Which Blender set the scene happens in (src/policies/sceneSettings.ts). Missing on older scripts → meadow. */
   setting?: SceneSetting;

@@ -22,6 +22,12 @@ Rules:
 - Every visual must be achievable with a few 3D characters, a simple environment and basic actions
   (idle, walk, run, wave, talk, jump, point, dance, sit, look-around; people can also nod, shake-head,
   fold-arms, crouch, sneak, push, pick-up, throw, eat, phone, plant, harvest, fix, get-up).
+- Give each character 1–3 actions per scene, in the order they happen; about one per 2–3 seconds
+  (e.g. walk, look-around, talk). They follow the narration: who speaks or explains ends with talk. They share the
+  scene's time, so a 3 s scene has room for one or two. get-up starts lying down, so it can only come first.
+- Film each scene in 1–3 shots of at least 2 s. "wide" shows everybody, "medium" one character from the waist up,
+  "close-up" its face; "on" names that character. Start a new place with a wide shot, show feelings and punchlines
+  in close-up, and use wide for actions of the whole body (jump, dance, run, throw). Vary the shots between scenes.
 - Facts must be accurate; soften anything uncertain ("scientists think…").
 - Every scene happens in ONE setting from the list below; pick the one that matches where it takes place
   (e.g. anything in water → underwater or riverbank). Change setting between scenes only when the story moves.
@@ -35,8 +41,9 @@ function schema(withMusic: boolean) {
   "hook": string,
   "characters": [{ "name": string, "description": string, "kind": string }],
   "scenes": [{ "id": "s1", "durationSec": number, "narration": string, "visual": string,
-               "characters": string[], "actions": { "<character name>": "<action>" },
-               "camera": "static"|"push-in"|"orbit"|"pan-left"|"pan-right", "onScreenText": string,
+               "characters": string[], "actions": { "<character name>": ["<action>", ...] },
+               "shots": [{ "view": "wide"|"medium"|"close-up", "on": "<character name, not for wide>",
+                           "move": "static"|"push-in"|"orbit"|"pan-left"|"pan-right" }], "onScreenText": string,
                "setting": string, "timeOfDay": "day"|"sunset"|"night" }],
   "cta": string,
   "hashtags": string[],      // without '#'
@@ -86,7 +93,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       task: 'script.write',
       system: SYSTEM,
       prompt,
-      maxTokens: 4000,
+      maxTokens: 6000,
       reasoning: 'medium',
       validate: (s) => validateScript(s, brief) ?? validateMusic(s, musicChoices),
       mock: () => mockScript(brief, version, musicChoices),
@@ -162,8 +169,8 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
     total += durationSec;
     scenes.push({
       id: `s${i + 1}`, durationSec, narration: b.narration, visual: b.visual, characters: chars,
-      actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? b.act : 'talk'])),
-      camera: b.cam as 'static', onScreenText: b.text,
+      actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? [b.act, 'talk'] : ['idle', 'talk']])),
+      shots: [{ view: 'wide', move: b.cam as 'static' }, { view: i % 3 ? 'medium' : 'close-up', on: chars[chars.length - 1], move: 'push-in' }], onScreenText: b.text,
       setting: i === 3 ? 'beach' : home, timeOfDay: i === 4 ? 'sunset' : 'day',
     });
   }

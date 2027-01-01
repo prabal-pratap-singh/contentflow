@@ -9,6 +9,7 @@
     "run:dry": "DRY_RUN=1 tsx src/cli.ts run --topic \"Why octopuses have three hearts\" --platforms instagram,youtube",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test test/*.test.ts",
     "blender:smoke": "tsx src/tools/blenderSmoke.ts",
     "start": "node dist/cli.js"
   },
