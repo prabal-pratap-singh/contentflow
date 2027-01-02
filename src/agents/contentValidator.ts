@@ -36,7 +36,9 @@ Warn (do not block) for: ${CONTENT_POLICY.warnCategories.join('; ')}.
 Also check the facts and what is shown. These are mistakes that viewers will point out, so raise them with severity "fix":
 - Every size, weight, age, number, record and comparison. Is it true as it is said, and true for this species? "The biggest animal ever" is the blue whale, so a dinosaur can only be among the largest LAND animals. Wrong, exaggerated ("a footprint bigger than a car") or absolute ("never stopped growing") → "fix", with the correct line. Uncertain or disputed → "fix": soften it ("scientists think"). Leave alone what is correct.
 - A name that suggests the wrong species or person, such as "Rex" for a long-necked dinosaur.
-- Something that the narration presents as visible but that no effect, object, action, character or setting of that scene shows. Talking about ideas, causes and the past is fine. The effects, objects ("show") and actions that exist: ${[...EFFECT_NAMES, ...SHAPES].join(', ')}.
+- Something that the narration presents as visible but that no effect, object, action, character or setting of that scene shows. Talking about ideas, causes and the past is fine. An animal or food that is named has to be there, and what a character is said to do has to be one of its actions. The effects and objects ("show") that exist: ${[...EFFECT_NAMES, ...SHAPES].join(', ')}.
+- A picture whose object ("show") has nothing to do with its label.
+- An opening in which the topic is only talked about: it has to be seen on the first words.
 - A hook that the video doesn't answer.
 Be precise: only raise real problems, cite the scene id, and say exactly how to fix it.`,
       prompt: `Audience: ${brief.audience ?? 'general 13+'}\nScript:\n${JSON.stringify(script, null, 2)}\n

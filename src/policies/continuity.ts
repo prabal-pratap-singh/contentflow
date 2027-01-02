@@ -1,6 +1,7 @@
 import type { Scene, SceneAction, SceneEffect, Script, Shot } from '../core/types.js';
-import { LASTING, SHAPES } from './effects.js';
+import { FOODS, LASTING, SHAPES } from './effects.js';
 import { actionListOf, shotsOf } from './shots.js';
+import { isFood, withFood } from './story.js';
 
 /** How scenes follow each other, and what characters do with each other. Worked out from the script alone. */
 
@@ -102,6 +103,7 @@ export function targetsProblem(scene: Scene): string | undefined {
         if (a.to === 'effect') problems.push(`${where} can't be aimed at an effect: "to" must be left, right or another character`);
         if (scene.durationSec < SHOOT_SECONDS) problems.push(`${where} needs a scene of at least ${SHOOT_SECONDS} s`);
       }
+      if (withFood(a.do) && a.show && !isFood(a.show)) problems.push(`${where}: "show" must be one of: ${FOODS.filter((f) => f !== 'frying-pan').join(', ')}, egg`);
       if (/^give/.test(a.do)) {
         if (!a.to || !scene.characters.includes(a.to)) problems.push(`${where} needs "to": the character who gets it`);
         if (!a.show || !(SHAPES as readonly string[]).includes(a.show)) problems.push(`${where} needs "show", one of: ${SHAPES.join(', ')}`);

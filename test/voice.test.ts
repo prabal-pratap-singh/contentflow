@@ -4,7 +4,7 @@ import test from 'node:test';
 import { captionsFor } from '../src/agents/audioGenerator.js';
 import { sceneLength } from '../src/agents/voiceRecorder.js';
 import type { Scene, SceneEffect, SpokenWord } from '../src/core/types.js';
-import { EFFECT_NAMES, NOT_IN, SHAPES, effectsProblem, startOf, timeOf, timedEffects } from '../src/policies/effects.js';
+import { EFFECT_NAMES, FOODS, NOT_IN, SHAPES, effectsProblem, startOf, timeOf, timedEffects } from '../src/policies/effects.js';
 import { actionListOf, startsOf } from '../src/policies/shots.js';
 import { spreadWords, wordsFrom } from '../src/services/tts/tts.js';
 
@@ -68,12 +68,14 @@ test('captions follow the words', () => {
 });
 
 test('Blender knows every effect and object, and the same places where they cannot be', async () => {
-  const [effects, weather, events, objects, sun] = await Promise.all(['effects', 'weather', 'events', 'objects', 'giantsun'].map((f) => readFile(`blender/${f}.py`, 'utf8')));
+  const [effects, weather, events, objects, sun, foods] = await Promise.all(['effects', 'weather', 'events', 'objects', 'giantsun', 'food'].map((f) => readFile(`blender/${f}.py`, 'utf8')));
   const makers = [effects, weather, events].map((text) => text.match(/^MAKERS = \{[^}]*\}/m)![0]).join();
   for (const name of EFFECT_NAMES) assert.ok(makers.includes(`"${name}":`), `no maker for ${name}`);
+  const food = foods.match(/^NAMES = \(([^)]*)\)/m)![1].match(/[a-z-]+/g)!;
+  assert.deepEqual(food, [...FOODS]);
   for (const list of ['REAL', 'PLAIN']) {
     const made = objects.match(new RegExp(`^${list} = \\{[^}]*\\}`, 'm'))![0];
-    for (const name of SHAPES) assert.ok(made.includes(`"${name}":`), `no ${name} in ${list}`);
+    for (const name of SHAPES) assert.ok(made.includes(`"${name}":`) || (made.includes('food.') && food.includes(name)), `no ${name} in ${list}`);
   }
   const places = (text: string) => text.match(/^NOT_IN = \(([^)]*)\)/m)![1].match(/[a-z-]+/g)!.sort();
   assert.deepEqual(places(sun), [...NOT_IN['giant-sun']!].sort());

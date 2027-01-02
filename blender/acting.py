@@ -10,9 +10,9 @@ import motions
 
 SHORTEST = 1.3  # seconds: a shorter action can't be recognised
 BLEND = 0.35  # seconds it takes to go from one action over into the next
-LEAST = {"shoot": 3.2}  # these need longer
+LEAST = {"shoot": 3.2, "stir": 2.2, "set-table": 2.2}  # these need longer
 # How much of the scene an action gets compared with the others. What happens once takes its own time.
-WEIGHT = {"talk": 1.5, "sit-talk": 1.5, "fix": 1.5, "phone": 1.3, "stagger": 0.8}
+WEIGHT = {"talk": 1.5, "sit-talk": 1.5, "fix": 1.5, "phone": 1.3, "stagger": 0.8, "stir": 2.0, "set-table": 1.6, "eat": 1.6}
 
 
 def need(action):
@@ -61,6 +61,21 @@ def schedule(actions, frames, fps, starts=None, grazes=False):
     return parts
 
 
+LEAVES = 3.0  # seconds to walk out of the picture; with more time they do something else first
+
+
+def leave_late(parts, fps, still="idle"):
+    """Who walks out of the picture at the end of a long scene doesn't take all of it, or the picture would be empty."""
+    action, first, last, speed = parts[-1]
+    start = last - round(LEAVES * fps) + 1
+    if motions.named(action) not in ("walk", "run", "sneak") or getattr(action, "to", None) not in ("left", "right") or start - first < SHORTEST * fps * 0.5:
+        return parts
+    if len(parts) > 1 and start - first < 1.5 * SHORTEST * fps and motions.named(parts[-2][0]) not in motions.ONCE:
+        before = parts[-2]
+        return [*parts[:-2], (before[0], before[1], start - 1, before[3]), (action, start, last, speed)]
+    return [*parts[:-1], (Do(still), first, start - 1, 1.0), (action, start, last, speed)]
+
+
 def share(actions, frames, fps, grazes=False):
     """Divides a stretch of the scene over the actions in it."""
     seconds = frames / fps
@@ -68,7 +83,7 @@ def share(actions, frames, fps, grazes=False):
         return [(actions[0], 1, frames, 1.0)]
     even = seconds / len(actions)
     names = [motions.named(a) for a in actions]
-    once = [n in motions.ONCE and not (grazes and n == "eat") for n in names]
+    once = [n in motions.ONCE and not (n == "eat" and (grazes or getattr(a, "show", None))) for a, n in zip(actions, names)]  # a meal takes several bites
     own = [min(max(motions.length(n), SHORTEST), even * 1.4) if o else None for n, o in zip(names, once)]
     own = [o and max(o, min(need(a), seconds - SHORTEST * (len(actions) - 1))) for a, o in zip(actions, own)]
     left = max(SHORTEST * own.count(None), seconds - sum(o for o in own if o))

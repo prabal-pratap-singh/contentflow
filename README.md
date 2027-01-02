@@ -107,6 +107,15 @@ blender/       make_character.py (procedural rigged people and animals), render_
   and is seen from near, and the narration only names what is shown. The reviewer sends the first two drafts back for wrong
   facts, exaggerated sizes and things that aren't shown; after that only the platforms' rules can stop a video
   (`src/agents/scriptWriter.ts`, `contentValidator.ts`).
+- **Pictures that fit the words.** `src/policies/story.ts` compares every scene with its narration: what somebody is said to do
+  is done, food and animals that are named are there, a card shows what its label says, the topic is seen within 2 seconds,
+  and nobody leaves when the next scene is in the same place. The model is asked once to correct it; then everything but a
+  missing animal is mended if there is room for it. The word lists are English; in other languages only the opening and who leaves are checked.
+  A wide shot longer than 5 s gets a nearer one in between, unless something would be missed (`break_up` in `blender/shots.py`).
+- **Food and tables.** `stir` cooks at a stove, `set-table` puts plates on a table and `eat` with a `show` really eats it, with a
+  fork from a plate or out of the hand. Furniture and tools come by themselves (`blender/tables.py`, `blender/food.py`).
+- **Moods.** `"moods": { "Mia": "happy" }` changes the brows and the mouth: friendly, happy, surprised, worried, sad, angry or
+  serious (`src/policies/moods.ts`, `MOODS` in `blender/faces.py`). Without one they are friendly.
 - **Voice first.** The narration is recorded before rendering (`VOICING`). Its length decides how long each scene
   is, so a video can come out a bit longer or shorter than `--duration`. Takes are kept in `data/work/<jobId>/voice/`
   and reused on a retry.
@@ -114,7 +123,7 @@ blender/       make_character.py (procedural rigged people and animals), render_
   fire, fireflies, a shooting star, bubbles, confetti, a rainbow, a light-beam, sparkles, an arrow, a question-mark, an
   object or a picture; big events (explosion, fireworks, volcano, meteor, earthquake, tornado); light and magic (aurora,
   sun-rays, giant-sun, portal, electricity, smoke-puff); and splash, sound-waves or a shower of any object. Their names and what the script-writer reads are in `src/policies/effects.ts`; how they're built
-  in `blender/effects.py`, `weather.py` and `events.py`, the 25 objects in `objects.py`, and the tools for glows, glass and particles
+  in `blender/effects.py`, `weather.py` and `events.py`, the 36 objects in `objects.py` and `food.py`, and the tools for glows, glass and particles
   in `fxkit.py`. Weather also changes the light of the whole set. A close-up in which an effect would be out of view
   becomes a wide shot. When a script asks for an effect that doesn't exist, the model gets one chance to correct it; after
   that the closest one is used, or none, and the video goes on (`src/policies/effectRepair.ts`). `wishes` lists what was

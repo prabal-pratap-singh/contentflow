@@ -6,8 +6,13 @@ import type { SceneActor, SceneRenderer, SceneSpec } from '../services/renderers
 import { SCENE_SETTINGS } from '../policies/sceneSettings.js';
 import { EFFECTS, timedEffects, type TimedEffect } from '../policies/effects.js';
 import { stage, type StagedScene } from '../policies/continuity.js';
+import { moodOf } from '../policies/moods.js';
+import { servingOf } from '../policies/story.js';
 import { startsOf } from '../policies/shots.js';
 import { VIDEO_STYLES } from '../policies/videoStyles.js';
+
+/** Seconds. */
+const LONGEST_WIDE = 5;
 
 interface Input {
   brief: ContentBrief;
@@ -137,7 +142,8 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
       actions: staged.actions[name].map((a) => a.do),
       starts: startsOf(staged.actions[name], words),
       targets: staged.actions[name].map((a) => a.to ?? null),
-      shows: staged.actions[name].map((a) => a.show ?? null),
+      shows: staged.actions[name].map((a) => servingOf(a, scene) ?? null),
+      mood: moodOf(scene.moods?.[name]),
       enter: staged.enter[name],
       position: { x: n === 1 ? 0 : -0.35 + (0.7 * i) / (n - 1), z: 0.5 },
     }));
@@ -157,7 +163,7 @@ export class VideoGeneratorAgent implements Agent<Input, Output> {
     return {
       sceneId: scene.id, style: casting.style, durationSec: scene.durationSec, fps, size, actors,
       environment: casting.environment.description, setting, place: staged.place, timeOfDay,
-      camera: scene.camera ?? 'static', shots, effects, words, onScreenText: scene.onScreenText,
+      camera: scene.camera ?? 'static', shots, longestWide: LONGEST_WIDE, effects, words, onScreenText: scene.onScreenText,
       prompt: `3D animation: ${VIDEO_STYLES[casting.style].look}. ${scene.visual}. Characters: ${who}. Setting: ${where}. ${happens ? `Effects: ${happens}. ` : ''}Camera: ${filmed}. Keep subjects centred. No text, no logos.`,
     };
   }

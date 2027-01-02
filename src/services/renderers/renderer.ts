@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import type { RealSize, Shot, SpokenWord, VideoStyle } from '../../core/types.js';
+import type { Mood, RealSize, Shot, SpokenWord, VideoStyle } from '../../core/types.js';
 import type { TimedEffect } from '../../policies/effects.js';
 import type { SceneSetting, TimeOfDay } from '../../policies/sceneSettings.js';
 import { INTERMEDIATE_X264, ffmpeg, hasBinary, hasFilter, run } from '../ffmpeg.js';
@@ -15,8 +15,10 @@ export interface SceneActor {
   starts?: (number | null)[];
   /** Whom or what each action is aimed at: a character, "effect", "left", "right" or null (blender/interact.py). */
   targets?: (string | null)[];
-  /** What is handed over, for each action. */
+  /** What is handed over, eaten or cooked, for each action. */
   shows?: (string | null)[];
+  /** How they feel (blender/faces.py). */
+  mood?: Mood;
   /** From where the actor comes in; "here" → was already there when the scene before ended. */
   enter?: 'left' | 'right' | 'here';
   /** Normalised stage position, x in [-1,1] (left→right), z depth in [0,1]. */
@@ -44,6 +46,8 @@ export interface SceneSpec {
   camera: string;
   /** The shots of the scene, in order; they share its time (blender/shots.py). */
   shots?: Shot[];
+  /** A wide shot with more seconds than this gets a nearer one in between, if nothing is missed by it (blender/shots.py). */
+  longestWide?: number;
   /** Rain, a rainbow, floating objects… (blender/effects.py). */
   effects?: TimedEffect[];
   /** The narration: whoever talks moves their mouth with it (blender/faces.py). */

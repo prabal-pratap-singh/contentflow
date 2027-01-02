@@ -40,6 +40,33 @@ def plan(shots, move, frames, fps, beats=()):
     return [(s, a, b - 1) for s, a, b in zip(shots, cuts, [*cuts[1:], frames + 1])]
 
 
+def break_up(planned, longest, free, fps):
+    """Puts a nearer shot into every wide one that is longer than `longest` seconds. `free(first, last)` → who can be
+    shown from near during that time, or None when everybody has to be seen."""
+    out, seen, rest = [], round(2.2 * fps), round(1.5 * fps)  # frames of a wide shot before and after the near one
+    todo = list(planned)
+    while todo:
+        shot, first, last = todo.pop(0)
+        length = last - first + 1
+        if shot.get("view", "wide") in NEAR or length <= longest * fps:
+            out.append((shot, first, last))
+            continue
+        after = todo[0][0] if todo else {}
+        for long, a in ((n, a) for n in (round(s * fps) for s in (2.8, 2.3, 1.8)) for a in range(first + seen, last - n + 2, max(1, round(0.2 * fps)))):
+            b = a + long - 1
+            if last - b < rest:
+                b = last
+            star = free(a, b)
+            if star and not (b == last and after.get("view") in NEAR and after.get("on", star) == star):
+                out += [(shot, first, a - 1), ({"view": "medium", "on": star, "move": "static"}, a, b)]
+                if b < last:
+                    todo.insert(0, ({"view": "wide", "move": "static"}, b + 1, last))
+                break
+        else:
+            out.append((shot, first, last))
+    return out
+
+
 def fit_distance(points, yaws=(0.0,), shifts=(0.0,)):
     """Closest camera distance that keeps every actor inside the 9:16 crop."""
     need = MIN_DISTANCE
@@ -73,10 +100,12 @@ def near(view, subject, blocked):
     else:
         half = max(1.3 * head, 0.38 * height) if upright else max(1.5 * head, 0.62 * height)
     half += subject["travel"] / 2  # the head moves: a jump, a bow
+    if subject.get("table") and view == "medium":  # with what the hands do
+        half *= 1.18
     spot = subject["at"] + Vector((0, 0, (0.45 if upright else 0.1) * head))
     yaws = {"medium": -13, "close-up": 9}
     side = -1 if subject["at"].x > 0.05 else 1  # the two views come from different sides, so a cut between them doesn't look like a jump
-    yaw = yaws[view] * side
+    yaw = yaws[view] * side * (0.4 if subject.get("table") else 1)
     if subject["face"] and view == "close-up":
         # from the side that it looks to, or the nearer eye hides the rest of the face
         yaw = max(-FACING, min(FACING, 0.6 * math.degrees(subject["heading"])))
@@ -92,7 +121,7 @@ def near(view, subject, blocked):
         half = max((high.z - low.z) / 2, (high.x - low.x) / 2 * 16 / 9) / 0.75
         aim = (low + high) / 2 - Vector((0, 0, 0.15 * half))
     else:
-        aim = spot - Vector((0, 0, (0.2 if view == "close-up" else 0.42) * half))
+        aim = spot - Vector((0, 0, (0.2 if view == "close-up" else 0.56 if subject.get("table") else 0.42) * half))
     lens = NEAR[view]
     distance = half * 2 * lens / SENSOR
     if distance < 1.6:  # small ones: from further away with a longer lens, not with the camera on their nose

@@ -1,11 +1,13 @@
 import type { Agent, AgentContext } from '../core/agent.js';
-import type { ContentBrief, SceneEffect, Script } from '../core/types.js';
+import type { ContentBrief, Scene, SceneEffect, Script } from '../core/types.js';
 import { CONTENT_POLICY } from '../policies/platformGuidelines.js';
 import { VIDEO_STYLES } from '../policies/videoStyles.js';
 import { repairEffects, wishesIn, type Wish } from '../policies/effectRepair.js';
-import { EFFECTS, MAX_EFFECTS, MAX_LABEL, SHAPES, effectsProblem } from '../policies/effects.js';
+import { EFFECTS, FOODS, MAX_EFFECTS, MAX_LABEL, SHAPES, effectsProblem } from '../policies/effects.js';
 import { targetsProblem } from '../policies/continuity.js';
 import { actionsOf } from '../policies/shots.js';
+import { MOODS, moodOf } from '../policies/moods.js';
+import { repairStory, storyProblems } from '../policies/story.js';
 import { SCENE_SETTINGS, SETTING_NAMES, TIMES_OF_DAY } from '../policies/sceneSettings.js';
 import { WishList } from '../services/wishList.js';
 import { listMusicChoices, type GenreMoods } from '../services/musicLibrary.js';
@@ -21,12 +23,13 @@ You write scripts that will be rendered as stylised 3D animation with an AI voic
 The characters can be people, animals or both; pick whoever tells the story best.
 
 Rules:
-- Hook in the first 2 seconds: a surprising claim, question or visual. No "Hey guys".
+- Hook in the first 2 seconds: a surprising claim, question or visual. No "Hey guys". The topic is also SEEN in those
+  2 seconds: an object or effect on one of the first words, or an action that shows it. A question mark alone isn't enough.
 - One idea per scene; scenes 3–8 s; narration ≈ 2.5 words per second of scene duration.
 - Characters must be ORIGINAL. Never use real game characters, mascots, brands or real people.
 - Every visual must be achievable with a few 3D characters, a simple environment and basic actions
   (idle, walk, run, wave, talk, jump, point, dance, sit, look-around; people can also nod, shake-head,
-  fold-arms, crouch, sneak, push, pick-up, throw, give, eat, phone, plant, harvest, fix, get-up, shoot; an eagle can also fly, flap and screech).
+  fold-arms, crouch, sneak, push, pick-up, throw, give, eat, stir, set-table, phone, plant, harvest, fix, get-up, shoot; an eagle can also fly, flap and screech).
 - Give each character 1–3 actions per scene, in the order they happen; about one per 2–3 seconds
   (e.g. walk, look-around, talk). They follow the narration: who speaks or explains ends with talk. They share the
   scene's time, so a 3 s scene has room for one or two. get-up starts lying down, so it can only come first.
@@ -37,12 +40,19 @@ Rules:
   { "do": "give", "to": "<name>", "show": "<object>" } hands something over,
   { "do": "shoot", "to": "<name>"|"left"|"right" } shoots an arrow with a bow. Who explains something to the viewer
   talks without "to". Others look at the speaker and at new effects by themselves.
+- Food is real: { "do": "eat", "show": "<food>" } eats it (a meal, steak, beans or broccoli from a plate at a table,
+  the rest out of the hand), { "do": "stir", "show": "<food>" } cooks it in a pan on a stove, and
+  { "do": "set-table", "show": "<food>" } puts plates with it on a table. Foods: ${FOODS.filter((f) => f !== 'frying-pan').join(', ')}, egg.
+  Stove, table, pan and plates appear by themselves. Give cooking, laying the table and eating at least 4 s.
+- What the narration says that somebody does is what they do in that scene, on that word: "Mia stirs the pan while Sam
+  sets the table" needs stir for Mia and set-table for Sam. Animals and food that it names are on screen; name only the
+  animals that are characters of the scene.
 - shoot is archery: bow, quiver and arrow appear by themselves. It takes 4–5 s, so give it a scene of at least 5 s with at most
   one other action of that character, in a wide shot, outdoors. The arrow always misses a character and sticks in the
   ground beside it; never say or show that somebody is hit or hurt.
 - Connect the scenes: each one follows from what happened before, with one goal or question running through the video.
   To go somewhere else, end the scene with { "do": "walk", "to": "right" }: the character leaves and walks into the next
-  scene from the other side by itself. Stay in one setting for at least two scenes unless the story moves, and give the
+  scene from the other side by itself. Never let them leave when the next scene is in the same place. Stay in one setting for at least two scenes unless the story moves, and give the
   characters a reason to move. Weather, a fire, a rainbow, a volcano or a tornado last as long as the place stays the same. So does the giant-sun: use it in at most one place per video.
 - Show what the narration is about with effects from the list below, 0–${MAX_EFFECTS} per scene and in most scenes at least one.
   Each starts "at" the word that names it, so the viewer sees it when they hear it. Introduce an object before a
@@ -53,9 +63,14 @@ Rules:
   appears on screen, so don't promise more. The narration follows the same rule: a thing it names as if the viewer can
   see it (a footprint, an egg, a tree that is eaten) is in the scene as an effect, an action or part of the setting.
   If there is no way to show it, tell it differently. This matters most for the hook: show what it is about at once.
+- A picture shows what its label says: "Iron" with a steak, never with a planet. When no object fits the words, leave out
+  "show" and only use the label.
+- "moods" is how each character of the scene feels, which shows in their face: ${Object.keys(MOODS).join(', ')}. Let it change with
+  the story (surprised by the hook, worried by a problem, happy at the end). Leave out who is just friendly.
 - Film each scene in 1–3 shots of at least 2 s. "wide" shows everybody, "medium" one character from the waist up,
   "close-up" its face; "on" names that character. Start a new place with a wide shot, show feelings and punchlines
-  in close-up, and use wide for actions of the whole body (jump, dance, run, throw). Vary the shots between scenes.
+  in close-up, and use wide for actions of the whole body (jump, dance, run, throw). A wide shot lasts at most 5 s, so a longer scene
+  also has a nearer one. Vary the shots between scenes.
 - Who the video is about does something in every scene, not only idle. Huge animals, dinosaurs and robots can walk, eat
   (they lower their head to the plants), look-around, run and nod. Give them a close-up or medium shot at least every
   third scene, and a wide shot with a person or something of known size when the narration is about how big they are.
@@ -78,6 +93,7 @@ function schema(withMusic: boolean) {
   "characters": [{ "name": string, "description": string, "kind": string }],
   "scenes": [{ "id": "s1", "durationSec": number, "narration": string, "visual": string,
                "characters": string[], "actions": { "<character name>": ["<action>" | { "do": "<action>", "at"?: "<word>", "to"?: "<character name>"|"effect"|"left"|"right", "show"?: string }, ...] },
+               "moods"?: { "<character name>": string },
                "effects": [{ "effect": string, "at": "<word of the narration>", "until"?: "<word>",
                              "on"?: "left"|"center"|"right"|"<character name>", "show"?: string, "label"?: string, "split"?: boolean }],
                "shots": [{ "view": "wide"|"medium"|"close-up", "on": "<character name, not for wide>",
@@ -119,6 +135,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
 
   async run({ brief, previous, feedback }: Input, ctx: AgentContext): Promise<Script> {
     const version = (previous?.version ?? 0) + 1;
+    const language = brief.language ?? 'English';
     // The music folders are read on every run, so a new genre or mood folder is picked up automatically.
     const musicChoices = listMusicChoices(ctx.config.tts.musicDir);
     const withMusic = musicChoices.length > 0;
@@ -126,7 +143,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       `Topic: ${brief.topic}`,
       `Audience: ${brief.audience ?? 'general, 13+'}`,
       `Tone: ${brief.tone ?? 'curious, upbeat, fast-paced'}`,
-      `Language: ${brief.language ?? 'English'}`,
+      `Language: ${language}`,
       `Target total duration: ${brief.targetDurationSec}s (±15%)`,
       `Visual style of the whole video: ${VIDEO_STYLES[brief.style].look}`,
       previous && feedback ? `\nThe previous draft was REJECTED by content review.\nPrevious draft:\n${JSON.stringify(previous)}\n\nReviewer feedback (fix ALL of it):\n${feedback}` : '',
@@ -138,7 +155,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
 
     const wishes = new Map<string, Wish>(); // of every answer, also of one that is corrected later
     let first = true; // what only makes it better is asked for once; a script isn't lost for it
-    const draft = withInvitation(await ctx.llm.json<Omit<Script, 'version'>>({
+    const written = withInvitation(await ctx.llm.json<Omit<Script, 'version'>>({
       task: 'script.write',
       system: SYSTEM,
       prompt,
@@ -146,7 +163,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       reasoning: 'medium',
       validate: (s) => {
         for (const w of wishesIn(s?.scenes)) wishes.set(`${w.kind} ${w.name}`, w);
-        const problems = [validateScript(s, brief) ?? validateMusic(s, musicChoices), first ? directionProblem(s) : undefined].filter(Boolean);
+        const problems = [validateScript(s, brief) ?? validateMusic(s, musicChoices), ...(first ? [directionProblem(s), ...storyProblems(s, language)] : [])].filter(Boolean);
         first = false;
         return problems.length ? problems.join('; ') : undefined;
       },
@@ -160,6 +177,8 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       },
       mock: () => mockScript(brief, version, musicChoices),
     }).finally(() => rememberWishes([...wishes.values()], ctx)));
+    const { script: draft, changes } = repairStory({ ...written, scenes: written.scenes.map(withKnownMoods) }, language);
+    if (changes.length) ctx.log(`scenes adjusted: ${changes.join('; ')}`);
     const script: Script = { ...draft, version };
     ctx.log(`script v${version} written`, {
       scenes: script.scenes.length,
@@ -168,6 +187,16 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
     });
     return script;
   }
+}
+
+/** Only the faces there are, of who is in the scene. */
+function withKnownMoods(scene: Scene): Scene {
+  if (!scene.moods) return scene;
+  const moods = scene.characters.flatMap((c) => {
+    const mood = moodOf(scene.moods?.[c]);
+    return mood ? [[c, mood] as const] : [];
+  });
+  return { ...scene, moods: Object.fromEntries(moods) };
 }
 
 /** Keeps what doesn't exist yet for `contentflow wishes`. A list that can't be written must not stop a video. */
@@ -263,7 +292,7 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
   const sidekick = { name: 'Professor Pip', kind: 'owl', description: 'a tiny wise owl wearing round glasses' };
   const home = cartoon ? 'underwater' : 'meadow';
   const beats: { narration: string; visual: string; act: string; cam: string; text: string; fx?: SceneEffect[] }[] = [
-    { narration: `Wait — did you know this about ${t.toLowerCase()}? Most people get it wrong.`, visual: `${hero.name} freezes mid-step and stares at camera`, act: 'look-around', cam: 'push-in', text: 'Wait… what?', fx: [{ effect: 'question-mark', at: 'wrong', on: hero.name }] },
+    { narration: `Wait — did you know this about ${t.toLowerCase()}? Most people get it wrong.`, visual: `${hero.name} freezes mid-step and stares at camera`, act: 'look-around', cam: 'push-in', text: 'Wait… what?', fx: [{ effect: 'sparkles', on: hero.name }, { effect: 'question-mark', at: 'wrong', on: hero.name }] },
     { narration: `${sidekick.name} explains the first big reason, and it is stranger than you think.`, visual: `${sidekick.name} lands on a branch and points at a floating diagram`, act: 'point', cam: 'orbit', text: 'Reason #1', fx: [{ effect: 'picture', at: 'first', show: 'light-bulb', label: '#1' }] },
     { narration: `Here is the second clue. It changes everything about how we see it.`, visual: `${hero.name} walks through a glowing tunnel of facts`, act: 'walk', cam: 'pan-left', text: 'Reason #2', fx: [{ effect: 'object', at: 'clue', show: 'magnifying-glass' }, { effect: 'sparkles', at: 'changes' }] },
     { narration: `Scientists think this helped them survive for millions of years.`, visual: `Both characters watch a timeline animate across the sky`, act: 'idle', cam: 'static', text: 'Millions of years' },
@@ -283,6 +312,7 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
       actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? [b.act === 'point' ? { do: 'point', to: 'effect' } : b.act, 'talk'] : [i % 4 === 1 ? 'jump' : 'idle', { do: 'talk', to: hero.name }]])),
       shots: [{ view: 'wide', move: b.cam as 'static' }, { view: i % 3 ? 'medium' : 'close-up', on: chars[chars.length - 1], move: 'push-in' }], onScreenText: b.text,
       effects: b.fx,
+      moods: i === 0 ? { [hero.name]: 'surprised' } : i % 3 ? undefined : { [hero.name]: 'happy' },
       setting: i === 3 ? 'beach' : home, timeOfDay: i === 4 ? 'sunset' : 'day',
     });
   }

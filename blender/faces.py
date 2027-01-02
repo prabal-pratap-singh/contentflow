@@ -8,6 +8,9 @@ Lids: the eyes of a model are separate pieces of its surface (a mirrored pair, d
 of them in the colour of the skin around them closes from the top for a few frames.
 Mouth: a shape laid onto the face below the eyes. It is a thin line until the actor talks, and then it opens
 with the syllables of the narration. A model that has a mouth of its own keeps it, and that one opens.
+Moods: the brows go up, and tilt inwards or outwards, and the corners of an added mouth go up or down with the
+mood that the script gives an actor (MOODS), and with what they do. Without one they look friendly: the brows
+of the ready-made people are made slanted, as if they're angry.
 Eyes: some animals come without any, so they get a pair of balls (EYES says where).
 Pupils: they turn to whom or what the actor looks at in the story, and otherwise to the camera. That goes for
 the added eyes and for models with a pupil on a white eye, which get a new surface with a pupil that can move.
@@ -26,6 +29,7 @@ from mathutils.bvhtree import BVHTree
 
 import acting
 import motions
+import tables
 
 TALKING = ("talk", "sit-talk", "phone")
 BLINK = (2.0, 4.8)  # seconds between two blinks
@@ -452,6 +456,18 @@ def extent_of(face, eyes, mouths, holder):
     return corners
 
 
+def place_to_eat(face, eyes, holder):
+    """→ where the mouth is, in the world in the current frame."""
+    a, b = eyes[0]
+    found = place_of_mouth(face, eyes)
+    x, z = found[:2] if found else ((a.middle[0] + b.middle[0]) / 2, a.middle[2] - 0.8 * (b.middle[0] - a.middle[0]))
+    hit = face.front(x, z)
+    spot = Vector((x, hit[0].y if hit else face.low[1], z))
+    bone = bone_of(a.mesh, a.polygons[0].vertices[0])
+    rig_from_actor = bone and bone[0].matrix_world.inverted() @ holder.matrix_world
+    return lambda: from_rest(holder, bone, rig_from_actor) @ spot
+
+
 def turn_pupil(gaze, side, up):
     """One angle sideways and one upwards for every frame, in degrees."""
     nodes = gaze["material"].node_tree
@@ -729,6 +745,117 @@ def babble(frames, fps, rng):
     return out
 
 
+# ---- moods ------------------------------------------------------------------------
+# how high the brows are (part of the distance between the eyes), how far their inner ends are up (degrees), and the
+# corners of the mouth: 1 a broad smile, -1 the opposite
+MOODS = {"friendly": (0.02, 7, 0.45), "happy": (0.06, 11, 1.0), "surprised": (0.15, 8, 0.1), "worried": (0.05, 17, -0.5), "sad": (0.0, 20, -1.0),
+         "angry": (-0.03, -17, -0.7), "serious": (0.0, -3, 0.0)}
+WITH = {"dance": "happy", "jump": "happy", "stagger": "worried", "crouch": "worried"}  # what somebody does shows as well
+SHOCKS = ("explosion", "meteor", "tornado", "volcano", "earthquake", "lightning")
+HIGH, TILT = 0.15, 20  # what 1 is in the shapes of the brows
+
+
+def mood_track(act, mood, happenings, words, frames, fps, rng):
+    """(how high the brows are, their tilt, the smile) for every frame."""
+    base = MOODS.get(mood) or MOODS["friendly"]
+    out = np.tile(np.array(base, float)[:, None], frames)
+    for action, first, last, _ in act.parts:
+        name = WITH.get(motions.named(action)) or ("happy" if "wav" in str(action).lower() else None)
+        if name and mood in (None, "friendly"):
+            out[:, first - 1:last] = np.array(MOODS[name])[:, None]
+    for e in happenings:
+        if e["effect"] in SHOCKS and not e.get("already") and mood in (None, "friendly", "happy"):
+            out[:, max(0, e["first"] - 1):e["first"] + round(1.6 * fps)] = np.array(MOODS["surprised"])[:, None]
+    for row in out:
+        row[:] = acting.smooth(row, fps, 0.3)
+    # brows are never still while somebody talks: up on some of the words
+    for action, first, last, _ in act.parts:
+        if motions.named(action) in TALKING:
+            t, at = np.arange(frames) / fps, (first - 1) / fps + 0.3
+            said = [w["start"] for w in words if len(w["text"]) > 4] if words else []
+            while at < last / fps - 0.3:
+                start = min((s for s in said if s >= at), default=at)
+                out[0] += 0.05 * np.clip(1 - np.abs(t - start - 0.15) / 0.22, 0, 1) * rng.uniform(0.6, 1.2)
+                at = max(at, start) + rng.uniform(0.9, 1.9)
+    return out
+
+
+def brows_of(face, eyes):
+    """The pair of pieces above the eyes that are the brows, or None."""
+    a, b = eyes[0]
+    gap = float(b.middle[0] - a.middle[0])
+    found = []
+    for pair in face.pairs():
+        p = pair[0]
+        x, z, w, h = ((p.middle[0] - a.middle[0]) / gap, (p.middle[2] - a.middle[2]) / gap, p.size[0] / gap, p.size[2] / gap)
+        if any(p is q or pair[1] is q for eye in eyes for q in eye) or not (abs(x) < 0.13 and 0.07 < z < 0.42 and 0.3 < w < 0.76 and h < 0.4 and w > 1.25 * h):
+            continue
+        found.append((abs(x) + abs(z - 0.2), id(pair), pair))
+    return min(found)[2] if found else None
+
+
+def brows(face, eyes, high, tilt):
+    """Lets the brows of the model move. Returns whether it has any."""
+    pair = brows_of(face, eyes)
+    if not pair:
+        return False
+    a, b = eyes[0]
+    gap, centre = float(b.middle[0] - a.middle[0]), float(a.middle[0] + b.middle[0]) / 2
+    moved = {}  # mesh → {vertex: (where it is when the brows are up, and when they're tilted)}
+    slopes = []
+    # the face without its brows: they stay as far in front of it when they go up
+    own = {(p.mesh.name, q.index) for p in pair for q in p.polygons}
+    for p in pair:
+        for up in (0, 0.45):
+            seen = [face.front(p.middle[0] + s * p.size[0], p.middle[2] + up * p.size[2]) for s in (-0.25, 0, 0.25)]
+            others = [hit for hit in seen if hit and (face.owner[hit[1]][0].name, face.owner[hit[1]][1].index) not in own]
+            if len(others if not up else [hit for hit in others if hit[0].y < p.low[1]]) > 1:
+                return False  # under the hair, or their upper edge is (with hair in front of it, not skin beside it): they'd come through
+    corners, polygons = [], []
+    for o, q in face.owner:
+        if (o.name, q.index) not in own:
+            polygons.append(list(range(len(corners), len(corners) + len(q.vertices))))
+            corners += [face.places[o.name][1][v] for v in q.vertices]
+    bare = BVHTree.FromPolygons(corners, polygons)
+
+    def skin_at(x, z):
+        hit = bare.ray_cast(Vector((x, face.low[1] - face.scale, z)), Vector((0, 1, 0)))[0]
+        return hit.y if hit else None
+
+    def along(x, z, x2, z2):
+        """How much further back the face is at one place than at another; brows never go back further than it."""
+        here, there = skin_at(x, z), skin_at(x2, z2)
+        return max(-0.08 * gap, min(0.2 * gap, there - here)) if here is not None and there is not None else 0.0
+
+    for p in pair:
+        _, points = face.places[p.mesh.name]
+        mine = sorted({v for polygon in p.polygons for v in polygon.vertices})
+        at = np.array([points[v] for v in mine])
+        inner = -1.0 if p.middle[0] > centre else 1.0  # the way to the nose
+        ends = [at[np.argsort(at[:, 0] * inner)[part]][:, 2].mean() for part in (slice(0, max(2, len(at) // 4)), slice(-max(2, len(at) // 4), None))]
+        slopes.append(math.degrees(math.atan2(ends[1] - ends[0], 0.75 * p.size[0])))
+        turn = math.radians(TILT) * inner
+        c, s = math.cos(turn), math.sin(turn)
+        for v in mine:
+            x, y, z = points[v]
+            dx, dz = x - p.middle[0], z - p.middle[2]
+            up = Vector((x, y + along(x, z, x, z + HIGH * gap) - 0.01 * gap, z + HIGH * gap))
+            x2, z2 = p.middle[0] + dx * c - dz * s, p.middle[2] + dx * s + dz * c
+            tilted = Vector((x2, y + along(x, z, x2, z2) - 0.01 * gap, z2))
+            moved.setdefault(p.mesh, {})[v] = (up, tilted)
+    slope = sum(slopes) / 2  # as the model has them; what we want is how they look
+    for o, places in moved.items():
+        if o.data.users > 1:
+            o.data = o.data.copy()
+        inverse = face.places[o.name][0].inverted()
+        for k, name, values in ((0, "brows_up", high / HIGH), (1, "brows_in", (tilt - slope) / TILT)):
+            shape(o, name, [inverse @ places[v.index][k] if v.index in places else v.co for v in o.data.vertices])
+            key = o.data.shape_keys.key_blocks[name]
+            key.slider_min, key.slider_max = -3, 3
+            animate(o.data.shape_keys, f'key_blocks["{name}"].value', values)
+    return True
+
+
 def colour(name, rgb):
     m = bpy.data.materials.get(name)
     if not m:
@@ -845,7 +972,38 @@ def jaw(face, eyes, opening):
     return [o]
 
 
-def mouth(face, eyes, wide, narrow, name):
+def sink(face, piece):
+    """Puts a drawn mouth, a separate piece on the face, just below the skin, so that one that can smile takes its place.
+    Returns False, and leaves it, when there is no skin behind it or it's part of the face."""
+    o = piece.mesh
+    own, used = {p.index for p in piece.polygons}, {v for p in piece.polygons for v in p.vertices}
+    if any(p.index not in own and used.intersection(p.vertices) for p in o.data.polygons):
+        return False
+    deepest = []
+    for across in (-0.45, -0.2, 0, 0.2, 0.45):
+        for up in (-0.35, 0, 0.35):
+            start = Vector((piece.middle[0] + across * piece.size[0], piece.low[1] - 0.01 * face.scale, piece.middle[2] + up * piece.size[2]))
+            for _ in range(12):
+                at, _, index, _ = face.tree.ray_cast(start, Vector((0, 1, 0)))
+                if not at or at.y > piece.high[1] + 0.1 * face.scale:
+                    return False
+                if face.owner[index][0] is not o or face.owner[index][1].index not in own:
+                    deepest.append(at.y)
+                    break
+                start = at + Vector((0, 1e-4 * face.scale, 0))
+            else:
+                return False
+    if o.data.users > 1:
+        o.data = o.data.copy()
+    matrix, _ = face.places[o.name]
+    back = matrix.inverted().to_3x3() @ Vector((0, max(deepest) - piece.low[1] + 0.02 * face.scale, 0))
+    for points in (o.data.vertices, *(k.data for k in (o.data.shape_keys.key_blocks if o.data.shape_keys else ()))):
+        for v in used:
+            points[v].co += back
+    return True
+
+
+def mouth(face, eyes, wide, narrow, smiles, name):
     if any(NO_MOUTH.search(n) for p in face.pieces for n in (p.name, p.mesh.name)):
         return []
     found = place_of_mouth(face, eyes)
@@ -919,12 +1077,17 @@ def mouth(face, eyes, wide, narrow, name):
     upwards = {"hole": 0.85, "round hole": 0.95}.get(there_is)
     shape(o, "wide", points(1.05 * half, (upwards or 0.18) * drop, 0.95 * drop, 0.06))
     shape(o, "round", points((0.95 if flat else 0.7 if own else 0.55) * half, (upwards or 0.25) * drop, 0.8 * drop, 0.0))
+    if there_is == "new" or there_is == "bar" and sink(face, there):
+        shape(o, "smile", points(1.12 * half, 0, 0, 0.42))
+        shape(o, "frown", points(0.92 * half, 0, 0, -0.26))
+        for key, values in (("smile", np.clip(smiles, 0, 1)), ("frown", np.clip(-smiles, 0, 1))):
+            animate(o.data.shape_keys, f'key_blocks["{key}"].value', values)
     for key, values in (("wide", wide), ("round", narrow)):
         animate(o.data.shape_keys, f'key_blocks["{key}"].value', values)
     return [o]
 
 
-def build(act, head, words, frames, fps, seed):
+def build(act, head, words, frames, fps, seed, mood=None, happenings=()):
     """Gives an actor lids and a mouth. `words` are those of the narration: {text, start, end} in seconds."""
     face = Face(act, head)
     eyes, added, act.gazes = face.eyes() if face.found else [], [], []
@@ -948,10 +1111,13 @@ def build(act, head, words, frames, fps, seed):
         if motions.named(action) in TALKING:
             talks[first - 1:last] = 1
     both = np.maximum(wide + narrow, 1)  # the two shapes add up, so together they stay within one
-    wide, narrow = wide * talks / both, narrow * talks / both
+    wide, narrow = np.maximum(wide * talks / both, tables.bites(act, frames, fps)), narrow * talks / both
     moving = jaw(face, eyes, wide + 0.7 * narrow)
-    mouths = [] if moving else mouth(face, eyes, wide, narrow, act.name)
+    high, tilt, smiles = mood_track(act, mood, happenings, words, frames, fps, rng)
+    brow = brows(face, eyes, high, tilt)
+    mouths = [] if moving else mouth(face, eyes, wide, narrow, smiles, act.name)
+    act.lips = place_to_eat(face, eyes, act.holder)
     if not head:
         act.face = extent_of(face, eyes, mouths, act.holder)
-    print(f"face {act.name}: {len(made)} lids, {'a mouth' if mouths else 'a jaw' if moving else 'no mouth'}{', new eyes' if added else ''}{f', {len(act.gazes)} moving pupils' if act.gazes else ''}")
+    print(f"face {act.name}: {len(made)} lids, {'a mouth' if mouths else 'a jaw' if moving else 'no mouth'}{', brows' if brow else ''}{', new eyes' if added else ''}{f', {len(act.gazes)} moving pupils' if act.gazes else ''}")
     return added + new + made + mouths

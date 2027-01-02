@@ -33,6 +33,8 @@ OVERHEAD = ("object", "picture", "light-beam", "rainbow", "question-mark", "arro
             "explosion", "fireworks", "volcano", "meteor", "tornado", "aurora", "portal", "sun-rays", "giant-sun")  # not in the picture in a near shot
 AROUND = ("sparkles", "light-beam", "arrow", "question-mark", "electricity", "smoke-puff", "splash", "sound-waves")  # go with who they belong to, also far away
 SLOTS = {"left": -1, "center": 0, "right": 1}
+WONDERS = 3.5  # seconds that a question mark stays
+YELLOW = ("kitchen", "bedroom", "desert", "beach", "farm")  # behind it: there it has another colour
 DEPTH = 1.6  # just behind the actors, who stand at y = 1
 
 
@@ -45,6 +47,12 @@ def timed(wanted, frames, fps):
             first = -round(4 * fps)  # long enough ago to be complete
         last = frames if e.get("end") is None else min(frames, round(e["end"] * fps))
         out.append({**e, "first": first, "last": max(first, last)})
+    for e in out:
+        if e["effect"] == "question-mark" and e.get("end") is None:  # it goes when the answer comes, and doesn't hang there for long
+            answers = [o["first"] for o in out if o["effect"] in ("object", "picture") and o["first"] > e["first"]]
+            last = min([e["first"] + WONDERS * fps, *(max(a, e["first"] + 1.5 * fps) for a in answers)])
+            if frames - last > 0.8 * fps:
+                e["last"] = round(last)
     return sorted(out, key=lambda e: e["first"])
 
 
@@ -265,7 +273,8 @@ def above(e, stage, height):
 
 
 def question_mark(e, stage, crowd):
-    root = kit.grouped("question", lambda: kit.text("question", "?", kit.paint("question", "#ffcf33", glow=2), 2.6, thick=0.16))
+    color = "#7a3cff" if stage.spec.get("setting") in YELLOW else "#ffcf33"
+    root = kit.grouped("question", lambda: kit.text("question", "?", kit.paint("question", color, glow=2), 2.6, thick=0.16))
     e = {**e, "on": e.get("on") if e.get("on") in stage.acts else next(iter(stage.acts), None)}
     found = above(e, stage, 1.35)
     if found:
@@ -477,6 +486,10 @@ def build(happenings, acts, top_of, distance, spec, frames, fps, scene, near=0.0
     stage.near = near
     small, spots = spec.get("setting") not in OPEN_SKY, {}
     big = [e for e in happenings if e["effect"] in ("object", "picture") or (e["effect"] == "rainbow" and small)]
+    if big:  # the lamp of a room hangs where they are
+        for o in scene.objects:
+            if o.name.startswith("Home_CeilingLamp"):
+                o.hide_render = True
     for e in happenings:
         if e["effect"] not in MAKERS:
             raise ValueError(f"unknown effect {e['effect']!r}; known: {', '.join(MAKERS)}")

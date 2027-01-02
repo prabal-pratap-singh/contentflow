@@ -59,6 +59,9 @@ export interface ContentBrief {
 }
 
 // ---------- Script ----------
+/** The faces that blender/faces.py can make (MOODS). */
+export type Mood = 'friendly' | 'happy' | 'surprised' | 'worried' | 'sad' | 'angry' | 'serious';
+
 export interface Scene {
   id: string; // "s1", "s2", ...
   durationSec: number;
@@ -70,6 +73,8 @@ export interface Scene {
   /** What each character does, one after the other, e.g. { "Ollie": ["walk", "look-around", "talk"] }. Older scripts have one verb. */
   actions?: Record<string, SceneAction | SceneAction[]>;
   effects?: SceneEffect[];
+  /** How somebody feels, which shows in their face. Missing → friendly. */
+  moods?: Record<string, Mood>;
   /** Camera move of a scene without `shots` (older scripts). */
   camera?: CameraMove;
   /** The shots of the scene, in order. Missing → planned by src/policies/shots.ts. */

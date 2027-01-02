@@ -12,6 +12,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+import food
 import fxkit as kit
 import sets
 
@@ -767,6 +768,12 @@ def sail(t):
     return {"spin": 0.28 * np.sin(t * 1.9), "turn": 0.45 * np.sin(t * 1.3 + 1), "lean": 0.2 * np.sin(t * 1.6)}
 
 
+def toss(t):
+    """A pan that is shaken over the fire now and then."""
+    p = t % 2.4
+    return {"spin": np.where(p < 0.7, 0.12 * np.sin(p * 27) * np.sin(np.pi * np.clip(p / 0.7, 0, 1)), 0), "turn": 0.2 * np.sin(t * 1.1)}
+
+
 # how they move by themselves, from the moment in which they appear
 MOVES = {
     "raindrop": wobble, "heart": beat, "egg": wiggle, "magnifying-glass": search, "leaf": sail,
@@ -780,7 +787,7 @@ MOVES = {
     "rocket": lambda t: {"at": (0.018 * np.sin(t * 41), 0 * t, 0.07 * np.sin(t * 2.3) + 0.012 * np.sin(t * 53)), "spin": 0.14 + 0.09 * np.sin(t * 1.6), "turn": 0.5 * np.sin(t * 0.9)},
     "battery": sway(0.3), "magnet": lambda t: {"turn": 0.25 * np.sin(t * 1.2), "at": (0.01 * np.sin(t * 47), 0 * t, 0.01 * np.sin(t * 39))},
     "trophy": lambda t: {"turn": 0.5 * np.sin(t * 1.1), "scale": 1 + 0.02 * np.sin(t * 3)},
-    "dinosaur-footprint": sway(0.4, 1.2),
+    "dinosaur-footprint": sway(0.4, 1.2), **{name: sway(0.45, 1.1) for name in food.NAMES}, "frying-pan": toss, "meal": sway(0.3, 1.0),
     "music-note": lambda t: {"spin": 0.2 * np.sin(t * 6.3), "at": (0 * t, 0 * t, 0.1 * np.abs(np.sin(t * 6.3)))},
 }
 # what stays as it is while the object turns: (glows, reflections)
@@ -789,6 +796,7 @@ SHINES = {
     "crystal": [(0.02, -0.5, 0.72, 0.5, 1.9, 0.5), (-0.38, -0.5, 0.1, 0.3, 1.9, 1.4), (0.42, -0.5, 0.25, 0.32, 2.5, 0.9)], "snowflake": [(0.3, -0.2, 0.55, 0.35, 1.7, 0.2), (-0.45, -0.2, -0.2, 0.3, 1.7, 1.0)],
     "magnifying-glass": [(-0.62, -0.3, 0.68, 0.45, 2.2, 0.6)], "trophy": [(-0.34, -0.7, 0.8, 0.5, 2.0, 0.3), (0.3, -0.7, 0.1, 0.3, 2.0, 1.2)],
     "clock": [(-0.6, -0.3, 0.68, 0.4, 2.6, 0.8)], "music-note": [(-0.58, -0.4, -0.58, 0.35, 2.1, 0.4)],
+    "apple": [(-0.36, -0.8, 0.3, 0.4, 2.4, 0.5)], "milk": [(-0.4, -0.7, 0.5, 0.35, 2.6, 0.7)],
 }
 GLOWS = {"trophy": ("#ffcf3a", 1.6, 1.1, 0.45), "atom": ("#6ab8ff", 1.5, 1.0, 0.4), "star": ("#ffcf3a", 1.6, 1.3, 0.55), "heart": ("#ff5a74", 1.6, 1.0, 0.4)}
 PLAIN_GLOWS = {"sun": ("#ffb02e", 1.7, 1.5, 0.9), "moon": ("#cfdcff", 1.4, 1.0, 0.5), "lightning": ("#ffe14d", 1.4, 1.2, 0.6), "light-bulb": ("#ffd45a", 1.7, 1.4, 0.8), "crystal": ("#a56bff", 1.5, 1.1, 0.5)}
@@ -820,12 +828,13 @@ PLAIN = {
     "atom": lambda: blocks("atom", atom, 0.13), "dna": lambda: blocks("dna", dna, 0.085), "clock": lambda: blocks("clock", clock), "rocket": rocket_flying,
     "battery": lambda: blocks("battery", battery, 0.1), "magnet": magnet_working, "trophy": lambda: blocks("trophy", trophy, 0.105), "music-note": lambda: blocks("music-note", music_note),
     "dinosaur-footprint": footprint,
+    **{name: (lambda name=name: blocks(name, food.FOOD[name], food.CELLS[name])) for name in food.NAMES},
 }
 REAL = {
     "raindrop": real_raindrop, "sun": real_sun, "moon": real_moon, "planet": real_planet, "star": real_star, "heart": real_heart,
     "cloud": real_cloud, "lightning": real_lightning, "flame": real_flame, "snowflake": real_snowflake, "leaf": real_leaf, "egg": real_egg,
     "coin": real_coin, "light-bulb": real_light_bulb, "crystal": real_crystal, "magnifying-glass": real_magnifying_glass,
     "atom": atom, "dna": dna, "clock": clock, "rocket": rocket_flying, "battery": battery, "magnet": magnet_working, "trophy": trophy, "music-note": music_note,
-    "dinosaur-footprint": real_footprint,
+    "dinosaur-footprint": real_footprint, **food.FOOD,
 }
 SHAPES = {name: (lambda name=name: make(name)) for name in REAL}

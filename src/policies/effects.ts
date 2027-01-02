@@ -38,7 +38,7 @@ export const EFFECTS = {
   arrow: 'a bouncing arrow that points down at a character or object',
   'question-mark': 'a question mark pops up above a character who wonders',
   object: 'one big object ("show") grows in the air above the characters',
-  picture: 'a floating card with an object ("show"), a short "label" such as a number or a name, or both',
+  picture: 'a floating card with an object ("show"), a short "label" such as a number or a name, or both; the object has to show what the label says',
 } as const;
 export type EffectName = keyof typeof EFFECTS;
 export const EFFECT_NAMES = Object.keys(EFFECTS) as EffectName[];
@@ -48,7 +48,13 @@ export const SHAPES = [
   'raindrop', 'sun', 'moon', 'planet', 'star', 'heart', 'cloud', 'lightning', 'flame', 'snowflake',
   'leaf', 'egg', 'coin', 'light-bulb', 'crystal', 'magnifying-glass',
   'atom', 'dna', 'clock', 'rocket', 'battery', 'magnet', 'trophy', 'music-note', 'dinosaur-footprint',
+  'steak', 'chicken-leg', 'cheese', 'milk', 'bread', 'apple', 'carrot', 'broccoli', 'beans', 'frying-pan', 'meal',
 ] as const;
+/** Those of them that can be eaten (blender/food.py); `meal` is a plate with steak, potatoes and vegetables. */
+export const FOODS = ['steak', 'chicken-leg', 'cheese', 'milk', 'bread', 'apple', 'carrot', 'broccoli', 'beans', 'frying-pan', 'meal'] as const;
+export type FoodName = (typeof FOODS)[number];
+/** These are eaten with a fork at a table, the others out of the hand (blender/tables.py). */
+export const FROM_PLATE = ['meal', 'steak', 'beans', 'broccoli'] as const;
 export type ShapeName = (typeof SHAPES)[number];
 
 export const MAX_EFFECTS = 3;

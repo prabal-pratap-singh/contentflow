@@ -108,6 +108,7 @@ import interact  # noqa: E402
 import motions  # noqa: E402
 import sets  # noqa: E402
 import shots  # noqa: E402
+import tables  # noqa: E402
 
 setting = sets.build(
     setting=spec.get("setting"),
@@ -202,6 +203,7 @@ def import_actor(actor):
     low, high = (f((p.z for p in pts), default=d) for f, d in ((min, 0.0), (max, 1.0)))
     flat = sorted(max((p[k] for p in pts), default=1.0) - min((p[k] for p in pts), default=0.0) for k in range(2))
     holder.location = (actor["position"]["x"] * STAGE_HALF_WIDTH, actor["position"]["z"] * 2.0, 0)
+    ahead_of[holder] = max((-p.y for p in pts), default=0.0)
     if is_swimmer(actions):
         swimmers.add(holder)
         if high - low < 0.35 * flat[0]:
@@ -218,6 +220,7 @@ SMALLEST, CLOSE_UP, LARGEST = 0.35, 1.7, 3.4 if in_room else 4.5
 
 
 too_big = set()  # holders of giants (giants.py)
+ahead_of = {}  # holder → how far its nose is in front of its origin, in its own units
 measures_of = {}  # holder → its height, its extent (what fills the picture) and how far its origin is above its feet
 
 
@@ -371,6 +374,24 @@ STEP_UP = 0.5  # who is going to sit stands this far in front of the seat
 TURN = 0.45  # seconds to turn to the camera
 
 
+def point_on_time(wanted, starts):
+    """Nobody points at something that isn't there yet: that waits until it appears."""
+    coming = [(e["first"] - 1) / fps for e in happenings if not e.get("already") and e["effect"] in effects.OVERHEAD]
+    starts = [*(starts or []), *[None] * len(wanted)][:len(wanted)]
+    if not coming:
+        return starts
+    shown = 0
+    for i, a in enumerate(wanted):
+        if motions.named(a) != "point" or getattr(a, "to", None) not in (None, "effect"):
+            continue
+        said = starts[i]
+        there = [t for t in coming if said is not None and t <= said + 0.3]
+        if not there:  # the one that comes next
+            starts[i] = coming[min(shown, len(coming) - 1)] if said is None else min(t for t in coming)
+        shown += 1
+    return starts
+
+
 class Act:
     """Everything one actor does in the scene."""
 
@@ -378,12 +399,23 @@ class Act:
         self.name, self.holder, self.objects = name, holder, objects
         self.swims = holder in swimmers
         self.giant = None  # giants.Giant for who doesn't fit on the stage
+        # who has hands can cook and eat at a table; `work` is the kind of table
+        self.hands = holder not in swimmers and not UNDERWATER and any(o.type == "ARMATURE" and len(interact.arms_of(o)) == 2 for o in objects)
+        self.work, self.sits_there, self.table = None, False, None
+        starts = point_on_time(wanted, starts)
+        if self.hands:
+            wanted, starts, enter, self.work, self.sits_there = tables.plan(wanted, starts, enter)
         self.parts = acting.schedule(wanted, frames, fps, starts, grazes=not any(o.type == "ARMATURE" and motions.can_play(o, "eat") for o in objects))
+        self.parts = acting.leave_late(self.parts, fps, "look-around" if len(self.parts) == 1 else "idle")
         names = [motions.named(a) for a, *_ in self.parts]
         self.trips = interact.trips(self.parts, names, enter, others)
         armatures = [o for o in objects if o.type == "ARMATURE"]
         on_foot = holder not in swimmers and not UNDERWATER
-        self.sits = [i for i, n in enumerate(names) if n in ("sit", "sit-talk") and on_foot and any(motions.can_play(a, "sit") for a in armatures)]
+        self.sits = []
+        if on_foot and any(motions.can_play(a, "sit") for a in armatures):
+            for i, (n, (action, *_)) in enumerate(zip(names, self.parts)):  # who eats something after sitting down stays where they are
+                if n in ("sit", "sit-talk") or self.sits_there or (i - 1 in self.sits and self.hands and tables.works(action)):
+                    self.sits.append(i)
         self.names, self.clips_of, self.armatures, self.enter = names, actions, armatures, enter
         # with the bow (archery.py); who sits or floats keeps doing that
         self.shoots = [i for i, n in enumerate(names) if n == "shoot" and on_foot and not self.sits]
@@ -408,6 +440,10 @@ class Act:
                 continue
             # pointing at something and giving are made by interact.py, on top of standing still
             aimed = action == "give" or (self.names[i] == "point" and (getattr(action, "to", None) or happenings))
+            if self.hands and tables.works(action):  # made by tables.py, in the same way
+                action = "sit" if i in self.sits else "idle"
+            elif self.names[i] in tables.WORK:
+                action = "idle"
             if not play_clip(self.holder, self.armatures, self.clips_of, "idle" if aimed or self.names[i] == "shoot" else action, self.rates.get(i, speed), self.steps.get(i, 1.0)):
                 self.alone.append(i)
             for a in self.armatures:
@@ -528,6 +564,7 @@ class Act:
             action, first, _, _ = self.parts[i]
             extra = np.array([acting.own_motion(action, (f - first + 1) / fps) for f in range(1, frames + 1)])
             extra[:, 1] *= min(1.0, measures_of[holder][1])  # small ones jump less high
+            extra[:, 2] *= 0.45 if self.long else 1.0  # a cow that turns needs a lot of room
             extra *= weights[i][:, None]
             x, z, turn = x + extra[:, 0], z + extra[:, 1], turn + extra[:, 2]
         self.path = [Vector(p) for p in zip(x, y, z)]
@@ -692,10 +729,18 @@ edge = interact.edges(homes, wide_by, *({n: measures_of[a.holder][k] for n, a in
 for act in acts.values():
     if act.holder in too_big:
         act.giant = giants.Giant(act, list(on_stage.values()), head_of(act))
+for act in acts.values():  # four legs: longer than wide
+    act.front = ahead_of[act.holder] * act.holder.scale.x
+    act.long = act.holder not in swimmers and act.front > 0.75 * widths.get(act.holder, 9.0)
 for act in on_stage.values():
     act.perform(acts, homes, wide_by, edge)
 for act in on_stage.values():
     act.plant()
+for act in acts.values():
+    act.tall, act.hands = measures_of[act.holder][0], act.hands and not act.giant
+    if not act.giant:
+        tables.measure(act, interact.arms_of)
+tables.furnish(list(on_stage.values()), spec.get("setting"))
 
 
 def footprint(actors, reach=0.07):
@@ -747,9 +792,10 @@ if too_big:
 # lids and a mouth; the rim light below has to shine on them as well
 scene.frame_set(1)
 bpy.context.view_layer.update()
+moods = {a["name"]: a.get("mood") for a in spec["actors"]}
 for act in acts.values():
     try:
-        actor_objects.extend(faces.build(act, (head_of(act) or (None, None))[1], spec.get("words") or [], frames, fps, spec["sceneId"]))
+        actor_objects.extend(faces.build(act, (head_of(act) or (None, None))[1], spec.get("words") or [], frames, fps, spec["sceneId"], moods.get(act.name), happenings))
     except Exception as e:  # a model with an unusual face still can be filmed
         print(f"face {act.name}: {e!r}")
 
@@ -821,7 +867,7 @@ def subject(act, first, last):
     if face:
         size = max(p.z for p in face) - min(p.z for p in face)
     return dict(at=Vector((at.x, at.y, (low + high) / 2)), body=body, face=face, heading=act.heading_at((first + last) // 2), head_size=size, head_width=width, extent=height if upright else extent,
-                travel=max(high - low, 1.2 * (max(p.x for p in spots) - min(p.x for p in spots))), upright=upright)
+                travel=max(high - low, 1.2 * (max(p.x for p in spots) - min(p.x for p in spots))), upright=upright, table=act.table)
 
 
 beats = sorted({first for act in acts.values() for _, first, _, _ in act.parts[1:]} | {e["first"] for e in happenings if e["first"] > 1})
@@ -862,6 +908,23 @@ def wide_frame(first, last, move):
 
 planned = shots.plan(spec.get("shots") if acts else None, spec.get("camera", "static"), frames, fps, beats)
 planned = effects.in_view(planned, happenings, shots.NEAR, fps)
+WHOLE_BODY = (*interact.TRAVEL, "jump", "dance", "throw", "push", "give", "shoot", "fly", "flap", "point", "get-up")
+
+
+def worth_a_look(first, last):
+    """Who can be seen from near for a while without missing something that only a wide shot shows."""
+    if any(first - 1.5 * fps < e["first"] <= last and e["effect"] in effects.OVERHEAD for e in happenings):
+        return None
+    does = {name: [n for n, (_, a, b, _) in zip(act.names, act.parts) if a <= last and b >= first] for name, act in acts.items()}
+    if any(n in WHOLE_BODY for names in does.values() for n in names):
+        return None
+    rank = {name: 0 if "talk" in names or "sit-talk" in names else 1 if any(n in interact.HANDS_BUSY for n in names) else 2
+            for name, names in does.items() if acts[name].left() > last}
+    return min(rank, key=rank.get, default=None)
+
+
+if spec.get("longestWide") and not giant_view:
+    planned = shots.break_up(planned, spec["longestWide"], worth_a_look, fps)
 wides = {n: wide_frame(a, b, s.get("move") or "static") for n, (s, a, b) in enumerate(planned) if s.get("view", "wide") not in shots.NEAR}
 spots = {}
 if happenings:

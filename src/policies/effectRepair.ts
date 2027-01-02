@@ -1,6 +1,7 @@
 import type { Scene, SceneAction, SceneEffect } from '../core/types.js';
 import { EFFECT_NAMES, MAX_EFFECTS, MAX_LABEL, NOT_IN, SHAPES, effectsProblem, timeOf, type EffectName, type ShapeName } from './effects.js';
 import { actionListOf } from './shots.js';
+import { isFood, withFood } from './story.js';
 
 /**
  * A script isn't thrown away for an effect that doesn't exist or doesn't fit: it gets the nearest one that does,
@@ -25,6 +26,8 @@ const SHAPE_WORDS: Partial<Record<ShapeName, string>> = {
   leaf: 'leaves', coin: 'money gold cash dollar', 'light-bulb': 'bulb lamp idea', crystal: 'gem diamond jewel ruby', 'magnifying-glass': 'magnifier loupe',
   atom: 'molecule', dna: 'gene helix double-helix', clock: 'watch time timer stopwatch', rocket: 'spaceship rocketship spacecraft', trophy: 'award prize medal cup',
   'music-note': 'note music melody', snowflake: 'ice-crystal', 'dinosaur-footprint': 'footprint dino-footprint dinosaur-track fossil-footprint',
+  steak: 'meat beef t-bone raw-meat red-meat', 'chicken-leg': 'drumstick chicken roast-chicken', milk: 'glass-of-milk', bread: 'toast loaf slice-of-bread', apple: 'fruit',
+  carrot: 'vegetable', broccoli: 'veggie', beans: 'bean bowl-of-beans lentil legume', 'frying-pan': 'pan skillet', meal: 'plate dinner dish food lunch plate-of-food',
 };
 
 /** "Heavy Rain" → "heavy-rain" */
@@ -127,8 +130,14 @@ export function repairEffects(scene: Scene): { scene: Scene; changes: string[] }
   const actions = { ...scene.actions };
   for (const c of Object.keys(actions)) {
     const list = actionListOf(scene, c);
-    if (!list.some((a) => /^give/.test(a.do) && !(SHAPES as readonly string[]).includes(a.show ?? ''))) continue;
+    if (!list.some((a) => (/^give/.test(a.do) && !(SHAPES as readonly string[]).includes(a.show ?? '')) || (withFood(a.do) && a.show && !isFood(a.show)))) continue;
     actions[c] = list.map((a) => {
+      if (withFood(a.do) && a.show && !isFood(a.show)) {
+        const show = nearest(a.show, SHAPES, SHAPE_WORDS);
+        const { show: asked, ...rest } = a; // without it, it gets what the narration is about (servingOf)
+        changes.push(`${scene.id}: ${c} ${a.do}: ${isFood(show) ? show : 'something else'} instead of ${asked}`);
+        return isFood(show) ? { ...rest, show } : rest;
+      }
       if (!/^give/.test(a.do) || (SHAPES as readonly string[]).includes(a.show ?? '')) return a;
       const show = nearest(a.show, SHAPES, SHAPE_WORDS);
       changes.push(`${scene.id}: ${c} ${show ? `gives ${show} instead of ${a.show}` : `talks instead of giving ${a.show ?? 'nothing'}`}`);

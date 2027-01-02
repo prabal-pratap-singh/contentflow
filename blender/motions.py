@@ -18,11 +18,13 @@ from mathutils import Matrix, Quaternion, Vector
 
 FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "props", "motions.npz")
 FPS = 30  # of the file
-MADE = {"shoot": 140 / 30}  # not in the file but worked out for every scene (archery.py): how long it takes
+MADE = {"shoot": 140 / 30, "stir": 3.0, "set-table": 3.5}  # not in the file but worked out for every scene (archery.py, tables.py): how long it takes
 
 # What a script may ask for, and the movement that shows it. The first word found in the action counts.
 WORDS = (
     ("sit-talk", "sit-talk"), ("sit", "sit"), ("shake", "shake-head"), ("disagree", "shake-head"), ("nod", "nod"), ("agree", "nod"),
+    ("set-table", "set-table"), ("set-the-table", "set-table"), ("lay-table", "set-table"), ("lay-the-table", "set-table"), ("serve", "set-table"),
+    ("stir", "stir"), ("cook", "stir"), ("fry", "stir"), ("mix", "stir"),
     ("fold", "fold-arms"), ("cross", "fold-arms"), ("sneak", "sneak"), ("crouch", "crouch"), ("hide", "crouch"), ("push", "push"),
     ("pick", "pick-up"), ("grab", "pick-up"), ("take", "pick-up"), ("eat", "eat"), ("drink", "eat"), ("taste", "eat"), ("throw", "throw"), ("shoot", "shoot"), ("aim", "shoot"),
     ("swim", "swim"), ("float", "float"), ("dive", "swim"), ("harvest", "harvest"), ("plant", "plant"), ("dig", "plant"), ("repair", "fix"),

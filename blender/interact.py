@@ -18,17 +18,19 @@ import fxkit as kit
 import giants
 import motions
 import shots
+import tables
 
 TRAVEL = ("walk", "run", "sneak", "swim", "stagger")
 AWAY = 2.6  # about how far it is from an actor's place to outside the picture
 SIDES = {"left": -1, "right": 1}
 WATCHING = ("idle", "nod", "shake-head", "fold-arms", "crouch", "sit", "float")  # free to look at others
 TALKING = ("talk", "sit-talk", "phone")
-HANDS_BUSY = ("eat", "pick-up", "plant", "harvest", "fix")  # they look at what they do
+HANDS_BUSY = ("eat", "pick-up", "plant", "harvest", "fix", "stir", "set-table")  # they look at what they do
 GLANCE = 1.8  # seconds that everybody looks at a new effect
 BODY, NECK, UP, DOWN = 38, 42, 28, 17  # furthest turns, in degrees
 DEPTH = 0.8  # everything counts as at least this far in front of an actor, so faces stay in view
 REACH = 0.4  # seconds to lift an arm
+POINTS = 2.6  # the longest that somebody points at something
 
 
 # ---- going somewhere ---------------------------------------------------------
@@ -56,14 +58,37 @@ def distance(trip, seconds):
 def edges(homes, widths, heights, lengths, half=None):
     """{actor: how far from the middle it's just out of the picture}, in the wide shot that fits everybody, or in
     one that shows `half` a width."""
+    # they are only out of it with the last step of their walk, so the picture isn't left empty
     if half:
         return {n: half * 1.15 + max(widths[n], 0.8 * lengths[n]) / 2 for n in homes}
     reach = max(abs(homes[n].x) + widths[n] / 2 for n in homes)
     tall = max(heights.values()) - shots.AIM.z
     far = max(shots.MIN_DISTANCE, reach / (shots.HALF_CROP * shots.FILL), tall / (shots.HALF_VIEW * 0.85))
     # a bit more: an orbit, a pan and a push-in show more of the sides
-    half = min(far, shots.MAX_DISTANCE) * shots.HALF_CROP * 1.15
-    return {n: half + max(widths[n], 0.8 * lengths[n]) / 2 for n in homes}
+    half = min(far, shots.MAX_DISTANCE) * shots.HALF_CROP * 1.02
+    return {n: half + max(0.6 * widths[n], 0.8 * lengths[n] if lengths[n] > heights[n] + 1e-6 else 0) / 2 for n in homes}
+
+
+QUEUE = 0.75  # how far apart those are who come in from the same side
+
+
+def queue(act, acts, homes):
+    """How far behind the first one an actor comes in: who has to go furthest goes first, or they'd cover each other."""
+    side = next((what for kind, what in act.trips.values() if kind == "enter"), None)
+    if side is None or act.name not in homes:
+        return 0.0
+    ahead = [n for n, o in acts.items() if n != act.name and n in homes and ("enter", side) in o.trips.values() and homes[n].x * side < homes[act.name].x * side]
+    return QUEUE * len(ahead)
+
+
+def turn_room(act, acts, homes, widths, x):
+    """How far a long animal can turn to each side before its head is in somebody: {-1: radians, 1: radians}."""
+    out = {}
+    for side in (-1, 1):
+        near = min([(homes[n].x - x) * side - widths[n] / 2 for n in homes if n != act.name and (homes[n].x - x) * side > 0], default=99.0)
+        room = (near - 0.15) / max(act.front, 1e-3)
+        out[side] = math.asin(max(0.12, min(1.0, room)))
+    return out
 
 
 def travel(act, acts, homes, widths, edge, frames):
@@ -77,7 +102,7 @@ def travel(act, acts, homes, widths, edge, frames):
         here = slice(first - 1, last)
         t = np.linspace(0, 1, last - first + 1)
         if kind == "enter":
-            start, goal = what * edge[act.name] - home, 0.0
+            start, goal = what * (edge[act.name] + queue(act, acts, homes)) - home, 0.0
             x[:first - 1] = start
         elif kind == "exit":
             start, goal = now, what * edge[act.name] - home
@@ -85,7 +110,7 @@ def travel(act, acts, homes, widths, edge, frames):
             start, goal = now, now - acts[what].giant.side * 0.8
         else:
             other = acts[what]
-            gap = (widths[act.name] + widths[what]) / 2 + 0.2
+            gap = (max(widths[act.name], 2 * act.front) + widths[what]) / 2 + 0.2  # turned to the side, a cow is long
             apart = homes[what].x - (home + now)
             goal = now + math.copysign(max(0.0, abs(apart) - gap), apart)
             if any(trip == ("to", act.name) for trip in other.trips.values()):
@@ -97,9 +122,15 @@ def travel(act, acts, homes, widths, edge, frames):
         if abs(goal - start) > 0.15:
             way = math.copysign(1, goal - start)
             heading[here] = 85 * way
+            if kind == "to" and act.long:  # and it stays turned as far as there is room
+                room = math.degrees(turn_room(act, acts, homes, widths, home + goal)[int(way)])
+                heading[here] = np.where(t < 0.75, 85 * way, min(85.0, room) * way)
             a, b = sorted((home + start, home + goal))
-            if kind != "to" and any(a < homes[n].x < b for n in homes if n != act.name):
-                y[here] -= 0.9 * np.sin(math.pi * t)  # passes in front of who stands in between
+            crossed = [acts[n] for n in homes if n != act.name and a < homes[n].x < b]
+            if kind != "to" and crossed:
+                # passes behind who stands in between, so they stay in view; in front of a cow, whose body is in the way there
+                behind = any(getattr(o, "work", None) for o in acts.values()) or not any(getattr(o, "long", False) for o in crossed)
+                y[here] += (0.9 if behind else -0.9) * np.sin(math.pi * t)
     return x, y, heading
 
 
@@ -230,12 +261,16 @@ class Scene:
         if i in act.trips or i in act.plans:
             return None
         to = getattr(action, "to", None)
+        if name == "point" and f > act.parts[i][1] + (POINTS + 0.6) * self.fps and to not in self.acts:
+            return None  # seen enough
         if to in self.acts and f < self.acts[to].left():
             return self.face(self.acts[to], f), True
         if to == "effect" or (name == "point" and not to):
             spot = self.effect_at(f)
             if spot:
                 return spot, True
+        if act.hands and tables.works(action):  # down at their work, and up again now and then
+            return (self.work_at(act), False) if self.busy(act, i, f) else None
         if name not in WATCHING + TALKING and action != "give":
             return None
         for first, spot in self.appear:
@@ -249,6 +284,16 @@ class Scene:
                 return self.face(other, f), True
         return None
 
+    def busy(self, act, i, f):
+        """Whether somebody looks at their work in this frame."""
+        return ((f - act.parts[i][1]) / self.fps) % (2 * tables.LOOKS) < tables.LOOKS
+
+    def work_at(self, act):
+        """Where somebody's hands are at work."""
+        if act.table:
+            return Vector((act.home.x, act.table.y, act.table.top))
+        return self.chest(act, 1) + Vector((0, -0.3 * self.heights[act.name], 0))
+
     def gaze(self, act, f):
         """What the pupils look at: a place, "ahead" (the way it goes) or None for the camera."""
         i, _, name = self.doing(act, f)
@@ -258,6 +303,8 @@ class Scene:
         if i in act.plans:
             to = act.plans[i]["to"]
             return self.face(self.acts[to], f) if to in self.acts else "ahead"
+        if act.hands and tables.works(act.parts[i][0]):
+            return self.work_at(act) if self.busy(act, i, f) else None
         if name in HANDS_BUSY:
             way = Quaternion((0, 0, 1), act.heading_at(f)) @ Vector((0, -0.45 * self.heights[act.name], 0))
             return act.place(f) + way + Vector((0, 0, act.stands + 0.25 * self.heights[act.name]))
@@ -267,7 +314,7 @@ class Scene:
     def look(self, act):
         """Turns the body a bit and the head further."""
         body, side, up = (np.zeros(self.frames) for _ in range(3))
-        steady = act.swims or act.sits or act.giant
+        steady = act.swims or act.sits or act.giant or act.work
         for f in range(1, self.frames + 1):
             found = self.target(act, f)
             if not found:
@@ -284,6 +331,11 @@ class Scene:
             b = max(-BODY, min(BODY, 0.55 * turn)) if along and not steady else 0.0
             body[f - 1], side[f - 1] = b, max(-NECK, min(NECK, turn - b))
             up[f - 1] = max(-DOWN, min(UP, math.degrees(math.atan2(way.z, max(DEPTH, Vector((way.x, way.y)).length)))))
+        if act.long and not act.giant:  # its head is far in front of its feet
+            homes = {n: a.home for n, a in self.acts.items() if not a.giant}
+            room = turn_room(act, self.acts, homes, {n: 0.45 * self.heights[n] for n in homes}, act.home.x + act.path[0].x)
+            body = np.clip(body, -math.degrees(room[-1]), math.degrees(room[1]))
+            side = np.clip(side, -0.5 * math.degrees(room[-1]) - 5, 0.5 * math.degrees(room[1]) + 5)
         body, side, up = (acting.smooth(v, self.fps, 0.5) for v in (body, side, up))
         if act.giant and self.head_of(act):
             rig, bone = self.head_of(act)
@@ -431,6 +483,7 @@ def perform(acts, spots, happenings, heights, head_of, frames, fps, scene):
                 spot = spot or (at and (lambda f, at=at: at))
             if to in acts:
                 last = min(last, acts[to].left())  # not at somebody who is gone
+            last = min(last, first + round(POINTS * fps))
             if spot and last - first > REACH * fps:
                 stage.reach(act, first, last, spot)
     for act in acts.values():
@@ -443,6 +496,7 @@ def perform(acts, spots, happenings, heights, head_of, frames, fps, scene):
     for hand_over in gifts:
         if hand_over:
             hand_over()
+    tables.work(list(acts.values()), arms_of, head_of, frames, fps, scene)
     for equip in bows:
         if equip:
             equip()

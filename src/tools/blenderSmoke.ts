@@ -52,7 +52,7 @@ interface Case {
   /** Who is in it, from left to right. */
   cast: Member[];
   /** Several actions and shots, in a clip long enough to show them all. */
-  story?: { seconds: number; /** Fewer frames for a case that only has to show what things look like. */ fps?: number; actions: string[][]; starts?: (number | null)[][]; targets?: (string | null)[][]; shows?: (string | null)[][]; enter?: SceneActor['enter'][]; shots: Shot[]; effects?: TimedEffect[]; words?: SpokenWord[] };
+  story?: { seconds: number; /** Fewer frames for a case that only has to show what things look like. */ fps?: number; actions: string[][]; starts?: (number | null)[][]; targets?: (string | null)[][]; shows?: (string | null)[][]; enter?: SceneActor['enter'][]; moods?: SceneActor['mood'][]; longestWide?: number; shots: Shot[]; effects?: TimedEffect[]; words?: SpokenWord[] };
 }
 
 const PAIR: Body[] = ['person', 'quadruped'];
@@ -259,6 +259,21 @@ const WITH_EFFECTS: Case[] = [
   },
 ];
 
+/** Cooking, laying the table and eating, with faces that fit, and a long wide shot that gets a nearer one. */
+const AT_TABLE: Case[] = (['cartoon', 'roblox', 'minecraft'] as const).flatMap((style): Case[] => [
+  {
+    name: `cook-${style}`, style, setting: 'kitchen', timeOfDay: 'day', cast: ['person', 'person'],
+    story: {
+      seconds: 9, fps: 12, actions: [['stir', 'talk'], ['set-table']], shows: [['steak'], ['meal']], enter: ['here', 'here'], moods: ['happy', 'serious'], longestWide: 5, shots: [{ view: 'wide' }],
+      effects: [{ effect: 'question-mark', on: 'B', start: 0.5 }, { effect: 'picture', show: 'steak', label: 'Protein', start: 5.5 }],
+    },
+  },
+  {
+    name: `eat-${style}`, style, setting: 'farm', timeOfDay: 'day', cast: ['person', 'person'],
+    story: { seconds: 7, fps: 12, actions: [['sit', 'eat'], ['eat']], shows: [[null, 'meal'], ['apple']], moods: ['worried', 'surprised'], shots: [{ view: 'wide' }, { view: 'medium', on: 'A' }, { view: 'close-up', on: 'B' }] },
+  },
+]);
+
 /** The ledge has to be under everybody's feet: narrow for one who stays, wide for who walks or comes in. The giant sun also hangs behind other places. */
 const SUN: TimedEffect[] = [{ effect: 'giant-sun', start: 0 }];
 const WITH_CLIFF: Case[] = [
@@ -298,6 +313,7 @@ function allCases(): Case[] {
     ...setsIn('cartoon'),
     ...STORIES,
     ...WITH_EFFECTS,
+    ...AT_TABLE,
     ...TOGETHER,
     ...WITH_BOW,
     ...WITH_GIANTS,
@@ -388,13 +404,14 @@ function sceneSpec(c: Case, models: Map<string, string>, size: number, frames: n
     width: Math.round((size * config.render.masterWidth) / config.render.masterSize / 2) * 2,
     actors: c.cast.map((body, i) => ({
       name: 'AB'[i], modelPath: models.get(`${c.style}-${body}`)!, size: sizeOf(body),
-      actions: (c.story?.actions ?? walkAndTalk)[i] ?? ['idle'], starts: c.story?.starts?.[i], targets: c.story?.targets?.[i], shows: c.story?.shows?.[i], enter: c.story?.enter?.[i], position: { x: c.cast.length === 1 ? 0 : i ? 0.35 : -0.35, z: 0.5 },
+      actions: (c.story?.actions ?? walkAndTalk)[i] ?? ['idle'], starts: c.story?.starts?.[i], targets: c.story?.targets?.[i], shows: c.story?.shows?.[i], enter: c.story?.enter?.[i], mood: c.story?.moods?.[i], position: { x: c.cast.length === 1 ? 0 : i ? 0.35 : -0.35, z: 0.5 },
     })),
     environment: c.setting,
     setting: c.setting,
     timeOfDay: c.timeOfDay,
     camera: 'orbit',
     shots: c.story?.shots,
+    longestWide: c.story?.longestWide,
     effects: c.story?.effects,
     words: c.story?.words,
     prompt: '',
