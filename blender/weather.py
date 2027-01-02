@@ -364,8 +364,10 @@ def confetti(e, stage, crowd):
         x = side * half * 1.1 - side * k.dice(0.1, 1.9) * half * drag * slow + flutter
         z = 0.2 + (up + sink) * slow - sink * t
         flying = z > 0.02
-        size = k.dice(0.022, 0.04) * (t > 0.0)
-        return {"at": k.vec(x, 0.4 + k.dice(-1.9, 2.6) * (t * 2).min(1.0), z.max(0.015)), "size": size,
+        front = k.dice() < 0.4  # of the people: in a near shot these would be right in front of the camera, and cover a face
+        size = k.dice(0.022, 0.04) * (t > 0.0) * (1 - front * k.track(np.minimum(stage.near, 1))) * k.track(np.less(stage.near, 2))
+        deep = front * k.dice(-1.5, 0.4) + (1 - front) * k.dice(1.1, 3.2)
+        return {"at": k.vec(x, 0.4 + (deep - 0.4) * (t * 2).min(1.0), z.max(0.015)), "size": size,
                 "turn": k.vec((phase + t * k.dice(3, 9)) * flying + 1.57 * (1 - flying), (t * k.dice(-5, 5)) * flying, phase + t * k.dice(-3, 3) * flying)}
     kit.swarm("confetti", piece, 420, fly)
 

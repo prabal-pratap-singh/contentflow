@@ -32,7 +32,7 @@ export const EFFECTS = {
   'sound-waves': 'rings of sound come out of a character or object: speaking, music, noise, a signal',
   shower: 'many small ones of an object ("show") fall from above, or float up (hearts, stars, music notes): raining coins for money, rising hearts for love',
   rainbow: 'a rainbow grows across the sky, or a small one above the characters indoors',
-  'light-beam': 'a beam of light with dust in it shoots in from the left and hits the object that is there; "split": true makes it leave on the right as a fan of rainbow colours',
+  'light-beam': 'a beam of light with dust in it shoots in from the left and hits the object that is there, or the character in "on"; "split": true makes it leave on the right as a fan of rainbow colours',
   sparkles: 'twinkling points of light around a character or object: magic, success, something clean or new',
   arrow: 'a bouncing arrow that points down at a character or object',
   'question-mark': 'a question mark pops up above a character who wonders',
@@ -46,7 +46,7 @@ export const EFFECT_NAMES = Object.keys(EFFECTS) as EffectName[];
 export const SHAPES = [
   'raindrop', 'sun', 'moon', 'planet', 'star', 'heart', 'cloud', 'lightning', 'flame', 'snowflake',
   'leaf', 'egg', 'coin', 'light-bulb', 'crystal', 'magnifying-glass',
-  'atom', 'dna', 'clock', 'rocket', 'battery', 'magnet', 'trophy', 'music-note',
+  'atom', 'dna', 'clock', 'rocket', 'battery', 'magnet', 'trophy', 'music-note', 'dinosaur-footprint',
 ] as const;
 export type ShapeName = (typeof SHAPES)[number];
 
@@ -66,6 +66,8 @@ export const NOT_IN: Partial<Record<EffectName, SceneSetting[]>> = {
 export const LASTING: EffectName[] = ['rain', 'rainbow', 'snow', 'leaves', 'fog', 'fire', 'fireflies', 'volcano', 'tornado', 'aurora', 'sun-rays', 'portal'];
 /** Something has to be seen for this long, or it's over before the viewer has noticed it. */
 export const MIN_EFFECT_SECONDS = 1.5;
+/** These take longer: confetti is still on its way up after 1.5 s. They rather start a bit before their word. */
+const MIN_SECONDS: Partial<Record<EffectName, number>> = { confetti: 3, fireworks: 2.5 };
 /** Movements start slightly before the word they belong to, like people's gestures do. */
 const ANTICIPATION = 0.15;
 
@@ -100,7 +102,7 @@ export interface TimedEffect extends Omit<SceneEffect, 'at' | 'until'> {
 
 export function timedEffects(scene: Scene, words: SpokenWord[]): TimedEffect[] {
   return (scene.effects ?? []).map(({ at, until, ...effect }) => {
-    const start = Math.min(startOf(at, words) ?? 0, Math.max(0, scene.durationSec - MIN_EFFECT_SECONDS));
+    const start = Math.min(startOf(at, words) ?? 0, Math.max(0, scene.durationSec - (MIN_SECONDS[effect.effect] ?? MIN_EFFECT_SECONDS)));
     const last = timeOf(until, words)?.end;
     return { ...effect, start, end: last !== undefined && last >= start + MIN_EFFECT_SECONDS ? last : undefined };
   });

@@ -33,11 +33,11 @@ def same(a, b):
     return a == b and getattr(a, "to", None) == getattr(b, "to", None)
 
 
-def schedule(actions, frames, fps, starts=None):
+def schedule(actions, frames, fps, starts=None, grazes=False):
     """[(action, first frame, last frame, speed), …]. What doesn't fit in the scene is left out.
 
     `starts` has the second at which an action has to begin, or None. Those without one share the time there
-    is before, between and after the others."""
+    is before, between and after the others. An animal `grazes`: it goes on eating, where a person takes one bite."""
     seconds = frames / fps
     starts = [*(starts or []), *[None] * len(actions)]
     wanted = [(a, at) for i, (a, at) in enumerate(zip(actions, starts)) if i == 0 or not same(a, actions[i - 1]) or at is not None]
@@ -57,18 +57,19 @@ def schedule(actions, frames, fps, starts=None):
     parts = []
     for (at, names), end in zip(groups, [*(g[0] for g in groups[1:]), seconds]):
         offset = round(at * fps)
-        parts += [(a, first + offset, last + offset, speed) for a, first, last, speed in share(names, round(end * fps) - offset, fps)]
+        parts += [(a, first + offset, last + offset, speed) for a, first, last, speed in share(names, round(end * fps) - offset, fps, grazes)]
     return parts
 
 
-def share(actions, frames, fps):
+def share(actions, frames, fps, grazes=False):
     """Divides a stretch of the scene over the actions in it."""
     seconds = frames / fps
     if len(actions) == 1:
         return [(actions[0], 1, frames, 1.0)]
     even = seconds / len(actions)
     names = [motions.named(a) for a in actions]
-    own = [min(max(motions.length(n), SHORTEST), even * 1.4) if n in motions.ONCE else None for n in names]
+    once = [n in motions.ONCE and not (grazes and n == "eat") for n in names]
+    own = [min(max(motions.length(n), SHORTEST), even * 1.4) if o else None for n, o in zip(names, once)]
     own = [o and max(o, min(need(a), seconds - SHORTEST * (len(actions) - 1))) for a, o in zip(actions, own)]
     left = max(SHORTEST * own.count(None), seconds - sum(o for o in own if o))
     weights = [WEIGHT.get(n, 1.0) for n in names]
@@ -76,10 +77,10 @@ def share(actions, frames, fps):
     lengths = [o if o is not None else left * w / loose for w, o in zip(weights, own)]
     k = seconds / sum(lengths)  # when everything happens once, it's stretched to fill the scene
     parts, at = [], 0.0
-    for action, name, length in zip(actions, names, lengths):
+    for action, name, length, single in zip(actions, names, lengths, once):
         first, at = at, at + length * k
         # a long one is played faster, so that it's finished in time
-        speed = min(3.0 if name == "get-up" else 1.5, max(1.0, motions.length(name) / (length * k))) if name in motions.ONCE else 1.0
+        speed = min(3.0 if name == "get-up" else 1.5, max(1.0, motions.length(name) / (length * k))) if single else 1.0
         parts.append((action, round(first * fps) + 1, round(at * fps), speed))
     return parts
 

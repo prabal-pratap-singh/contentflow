@@ -112,7 +112,7 @@ def near(view, subject, blocked):
 
 def film(scene, number, first, last, view, move, frame, follow, focus):
     """A camera for the frames first…last. `follow(f)` is how far its subject has walked, `focus(f)` what has
-    to be sharp; `frame` comes from wide() or near()."""
+    to be sharp; `frame` comes from wide() or near(). Its "turn", if any, says how far the camera looks aside in a frame."""
     data = bpy.data.cameras.new(f"shot_{number}")
     cam = bpy.data.objects.new(f"shot_{number}", data)
     scene.collection.objects.link(cam)
@@ -135,7 +135,7 @@ def film(scene, number, first, last, view, move, frame, follow, focus):
         aim = frame["aim"] + follow(f) + Vector((across, 0, 0))
         cam.location = aim + Vector((math.sin(yaw) * back, -math.cos(yaw) * back, frame["up"]))
         cam.location.z = max(0.25, cam.location.z)
-        look = (aim - cam.location).normalized()
+        look = (aim + (frame["turn"](f) if "turn" in frame else Vector()) - cam.location).normalized()
         cam.rotation_quaternion = look.to_track_quat("-Z", "Y")
         data.dof.focus_distance = max(0.3, (focus(f) - cam.location).dot(look))
         cam.keyframe_insert("location", frame=f)

@@ -638,6 +638,65 @@ def music_note():
     kit.solid("note_beam", [(x, y, z + up) for x, z in ((-0.315, 0.62), (0.715, 0.8)) for y in (-0.07, 0.07) for up in (0.0, 0.25)], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)], ink, smooth=False)
 
 
+def capsule(x, z, a, b, r0, r1):
+    """How far places are outside a line from a to b that gets thinner from r0 to r1; less than 0 inside."""
+    dx, dz = b[0] - a[0], b[1] - a[1]
+    t = np.clip(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz), 0, 1)
+    return np.hypot(x - a[0] - t * dx, z - a[1] - t * dz) - (r0 + (r1 - r0) * t)
+
+
+# the heel and the toes of a dinosaur on two legs, as they're found in stone: (from, to, thick, thin)
+TRACK = (((0.0, -0.56), (0.0, -0.3), 0.17, 0.24), ((0.0, -0.25), (0.0, 0.3), 0.19, 0.15), ((0.0, 0.3), (0.02, 0.7), 0.14, 0.02),
+         ((-0.08, -0.28), (-0.42, 0.14), 0.18, 0.13), ((-0.42, 0.14), (-0.62, 0.46), 0.12, 0.02), ((0.08, -0.28), (0.42, 0.14), 0.18, 0.13), ((0.42, 0.14), (0.62, 0.46), 0.12, 0.02))
+
+
+def track_at(x, z):
+    return np.min([capsule(x, z, *toe) for toe in TRACK], axis=0)
+
+
+def footprint():
+    """A dinosaur's footprint in a slab of stone."""
+    kit.flat("slab", [(0.98 * x, 0.98 * z) for x, z in kit.ring(24, 1.0)], kit.paint("slab", "#d2a56d", rough=0.9), 0.3)
+    n = 13
+    step = 2 / n
+    cells = [(-1 + step * (i + 0.5), -1 + step * (j + 0.5)) for i in range(n) for j in range(n)]
+    sets.boxes("track", [((x, 0, z), (step, 0.06, step)) for x, z in cells if track_at(x, z) < 0.01], kit.paint("track", "#5f3d22", rough=0.95, glow=0.5), (0, -0.16, 0))
+
+
+def real_footprint():
+    across, round_ = 64, 160
+    rng = random.Random(8)
+    waves = [(n, rng.uniform(0, math.tau), 0.035 / n ** 0.5) for n in (2, 3, 5, 8, 13)]
+    points, faces = [], []
+    for i in range(across + 1):
+        for j in range(round_):
+            a, r = math.tau * j / round_, i / across
+            far = r * 0.96 * (1 + sum(much * math.sin(n * a + shift) for n, shift, much in waves))
+            points.append((far * math.cos(a), 0.0, far * math.sin(a)))
+    at = np.array(points)
+    out = track_at(at[:, 0], at[:, 2])
+    inside = np.clip((0.05 - out) / 0.16, 0, 1)
+    edge = np.clip((np.repeat(np.arange(across + 1), round_) / across - 0.9) / 0.1, 0, 1)
+    # pressed in, with the mud that was pushed up around it, and rounded off at the edge of the slab
+    at[:, 1] = -0.16 + 0.17 * inside ** 2 * (3 - 2 * inside) - 0.05 * np.exp(-((out - 0.09) / 0.05) ** 2) + 0.1 * edge ** 2
+    at[:, 1] += 0.008 * np.sin(at[:, 0] * 17 + 3 * np.sin(at[:, 2] * 5)) * np.sin(at[:, 2] * 13)
+    back = at[-round_:] * (0.97, 0, 0.97) + (0, 0.16, 0)
+    for i in range(across + 1):
+        for j in range(round_):
+            k = (j + 1) % round_
+            faces.append((i * round_ + j, i * round_ + k, (i + 1) * round_ + k, (i + 1) * round_ + j))
+    faces.append(tuple((across + 1) * round_ + j for j in reversed(range(round_))))
+
+    def stone(k):
+        x, y, z = k.xyz(k.here())
+        rough = k.noise(k.here(), 5.0, 5)
+        fine = k.noise(k.here(), 24.0, 3)
+        color = k.mix(k.smooth(0.3, 0.7, rough * 0.7 + fine * 0.3), "#b07c48", "#e2bb84")
+        color = k.mix(k.smooth(-0.15, -0.01, y) * (1 - k.smooth(0.84, 0.93, (x * x + z * z).sqrt())), color, "#4a2c17")  # darker where it's deep
+        return {"Base Color": color, "Emission Color": color, "Emission Strength": 0.16 * kit.bright}
+    kit.solid("footprint", [tuple(p) for p in np.concatenate([at, back])], faces, kit.surface("footprint", stone, roughness=0.9))
+
+
 def blocks(name, make, cell=0.145):
     """Builds something out of cubes, from what `make` makes. What moves by itself stays apart, and lines stay thin."""
     before = set(bpy.data.objects)
@@ -721,6 +780,7 @@ MOVES = {
     "rocket": lambda t: {"at": (0.018 * np.sin(t * 41), 0 * t, 0.07 * np.sin(t * 2.3) + 0.012 * np.sin(t * 53)), "spin": 0.14 + 0.09 * np.sin(t * 1.6), "turn": 0.5 * np.sin(t * 0.9)},
     "battery": sway(0.3), "magnet": lambda t: {"turn": 0.25 * np.sin(t * 1.2), "at": (0.01 * np.sin(t * 47), 0 * t, 0.01 * np.sin(t * 39))},
     "trophy": lambda t: {"turn": 0.5 * np.sin(t * 1.1), "scale": 1 + 0.02 * np.sin(t * 3)},
+    "dinosaur-footprint": sway(0.4, 1.2),
     "music-note": lambda t: {"spin": 0.2 * np.sin(t * 6.3), "at": (0 * t, 0 * t, 0.1 * np.abs(np.sin(t * 6.3)))},
 }
 # what stays as it is while the object turns: (glows, reflections)
@@ -759,11 +819,13 @@ PLAIN = {
     "light-bulb": light_bulb, "crystal": crystal, "magnifying-glass": magnifying_glass,
     "atom": lambda: blocks("atom", atom, 0.13), "dna": lambda: blocks("dna", dna, 0.085), "clock": lambda: blocks("clock", clock), "rocket": rocket_flying,
     "battery": lambda: blocks("battery", battery, 0.1), "magnet": magnet_working, "trophy": lambda: blocks("trophy", trophy, 0.105), "music-note": lambda: blocks("music-note", music_note),
+    "dinosaur-footprint": footprint,
 }
 REAL = {
     "raindrop": real_raindrop, "sun": real_sun, "moon": real_moon, "planet": real_planet, "star": real_star, "heart": real_heart,
     "cloud": real_cloud, "lightning": real_lightning, "flame": real_flame, "snowflake": real_snowflake, "leaf": real_leaf, "egg": real_egg,
     "coin": real_coin, "light-bulb": real_light_bulb, "crystal": real_crystal, "magnifying-glass": real_magnifying_glass,
     "atom": atom, "dna": dna, "clock": clock, "rocket": rocket_flying, "battery": battery, "magnet": magnet_working, "trophy": trophy, "music-note": music_note,
+    "dinosaur-footprint": real_footprint,
 }
 SHAPES = {name: (lambda name=name: make(name)) for name in REAL}

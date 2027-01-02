@@ -26,7 +26,12 @@ NEAREST = 6.2  # from the camera to the stage
 WIDE, HIGH = shots.SENSOR / 2 / LENS * 9 / 16, shots.SENSOR / 2 / LENS  # half the picture, per unit of distance
 GROUND_LINE = 0.28  # where the feet on the stage are, below the middle of the picture: above the captions
 TAIL = 0.3  # this part of a long body may be outside the picture
+ASIDE = 40  # and so far towards the camera, away from who stands below its head
+EATS = 84  # degrees by which the neck goes down for it, all its bones together
+STOOPS = 51  # the same for a short neck
 ROUTE = 22.0  # the longest way it goes in a scene
+BESIDE, BACK = (-0.6, 0.6, -1.6, 1.6, -2.6, 2.6, -3.6, 3.6, -4.6, 4.6), tuple(np.arange(shots.AIM.y + 1.2, -11, -0.8))  # where its own camera can stand
+FRONT, CHEST = 0.6, 0.42  # what a medium shot shows: this part of its length, from this part of its height
 TURNS = (12, 20, 30, 40, 50, 62)  # degrees away from the camera
 
 
@@ -131,11 +136,13 @@ class Giant:
         ahead, behind = body[:, 1].min(), body[:, 1].max()
         long = behind - ahead
         self.main = self.body[self.body[:, 1] < behind - TAIL * long] if long > 1.3 * np.ptp(body[:, 2]) else self.body
+        self.top, self.reach, self.dips = head, 0.0, []  # (armature, bone); how far its neck can go down, in degrees, and where its head is on the way
         self.skull = self.head_points(*head) if head else []  # [(mesh, numbers of its points)]
         tip = self.skull_at(1)
         tip = tip - np.array(start) - (0, 0, self.feet) if len(tip) else self.body[self.body[:, 1] < ahead + 0.12 * long]
         self.head = Vector((tip.min(axis=0) + tip.max(axis=0)) / 2)
         self.head_size = float(np.ptp(tip, axis=0).max()) / 2
+        self.long = self.head.y < -8 * self.head_size  # its neck
         self.upright = any(o.type == "ARMATURE" and motions.skeleton(o) for o in act.objects)
 
     def head_points(self, rig, bone):
@@ -194,6 +201,7 @@ class Giant:
         act = self.act
         act.sits, act.shoots, act.plans = [], [], {}
         x, y = self.find_place(view, ground, low, high)
+        self.land = {(a, b): ground.at(a * self.side, b) for a in BESIDE for b in BACK}  # how high it is under its own camera
         # with its own steps, at their own speed
         act.paces, far = {}, np.zeros(frames)
         moving = sorted({*act.walks, *act.trips})
@@ -237,6 +245,30 @@ class Giant:
             acting.write(action, "location", k, np.array([act.home[k] + p[k] for p in act.path]))
         acting.write(action, "rotation_euler", 2, np.full(frames, self.heading))
         holder.animation_data_create().action = action
+        for i, name in enumerate(act.names):
+            if name == "eat" and i in act.alone and self.skull:
+                self.reach = self.lowest(ground, (act.parts[i][1] + act.parts[i][2]) // 2)
+                print(f"giant {act.name} lowers its neck by {self.reach} degrees")
+
+    def lowest(self, ground, f):
+        """How far its neck can go down before its mouth is in the ground."""
+        skull = self.skull_at(f)
+        rig, bone = self.top
+        chain = necks_of(rig, bone)
+        joints = [np.array(rig.matrix_world @ rig.pose.bones[name].head) for name, _ in chain]
+        most = EATS if self.long else STOOPS
+        aside = -math.copysign(ASIDE, self.heading)
+        for down in range(3, most + 1, 3):
+            points = skull
+            for joint, (_, share) in zip(joints, chain):  # from the head back to the shoulders
+                turn = np.array(Matrix.Rotation(math.radians(aside * down / most * share), 3, "Z") @ Matrix.Rotation(math.radians(down * share), 3, (math.cos(self.heading), math.sin(self.heading), 0)))
+                points = (points - joint) @ turn.T + joint
+            x, y, z = points[points[:, 2].argmin()]
+            if z < ground.at(x, y) + 0.35:
+                return down - 3
+            if down % 12 == 0:
+                self.dips.append(points)
+        return most
 
     def under(self, ground, x, y):
         """The ground under its legs: the lowest of it, so that no foot hangs in the air."""
@@ -253,30 +285,60 @@ class Giant:
         turned = np.array(Matrix.Rotation(self.act.heading_at(f), 3, "Z"))
         return (self.main if main else self.body) @ turned.T + np.array(self.act.place(f)) + (0, 0, self.feet)
 
+    def blocked(self, graph, eye, goals):
+        """Which part of the places can't be seen because of a rock or a tree."""
+        mine, hits = {o.name for o in self.act.objects}, 0
+        for goal in goals:
+            way = Vector(goal) - eye
+            hit, _, _, _, o, _ = bpy.context.scene.ray_cast(graph, eye, way.normalized(), distance=way.length * 0.95)
+            hits += hit and o.name not in mine and not o.name.startswith("fx_")
+        return hits / len(goals)
+
     def near(self, view, close, first, last):
-        """The camera for a shot of the giant alone, all of it or `close` to its head, and not so near that it has to
+        """The camera for a shot of the giant alone, from the chest up or `close` to its head, and not so near that it has to
         look straight up. `crowded` says that others are in the way even in the best place: see `leave_out`."""
         when = sorted({round(first + (last - first) * k / 6) for k in range(7)})
-        if close:  # this one goes along with it
+        beside = BESIDE[:6]
+        if close:
             size = np.array([(a, 0, b) for a in (-1, 1) for b in (-1, 1)]) * self.head_size
-            places = np.concatenate([(self.skull_at(f) if self.skull else np.array(self.face(f)) + size) - np.array(self.act.walked(f)) for f in when])
+            when = sorted({*range(first, last + 1, 4), last})
+            heads = [self.skull_at(f) if self.skull else np.array(self.face(f)) + size for f in when]
+            moved = np.array([h.mean(axis=0) for h in heads])
+            fps = bpy.context.scene.render.fps
+            moved = np.column_stack([acting.smooth(np.interp(np.arange(first, last + 1), when, moved[:, k]), fps, 0.6) for k in range(3)])
+            middle = (moved.min(axis=0) + moved.max(axis=0)) / 2
+            moved -= middle  # the camera turns along with the head, from one place: on its way it could go through a rock
+            places = np.concatenate([h - moved[f - first] for h, f in zip(heads, when)])
             places = places + (places - places.mean(axis=0)) * 0.15  # some air around it
-        else:
-            places = np.concatenate([self.points(f, main=True) for f in when])
+        else:  # from the chest up: all of it is what the wide shot shows, and a cut between the two would look like a mistake
+            front = self.main[:, 1] < self.main[:, 1].min() + FRONT * np.ptp(self.main[:, 1])
+            upper = self.main[:, 2] > CHEST * self.main[:, 2].max()
+            places = np.concatenate([self.points(f, main=True)[front & upper] for f in when] + ([self.skull_at(f) for f in when] if self.skull else []))
+            beside = BESIDE[4:]  # and from the side
         best = None
-        for y in np.arange(shots.AIM.y + 1.2, -11, -0.8):
-            for x in (-0.6, 0.6, -1.6, 1.6, -2.6, 2.6):
-                eye = Vector((x * self.side, y, 0.7))
+        graph = bpy.context.evaluated_depsgraph_get()
+        goals = places[::max(1, len(places) // 12)]
+        if close:
+            goals = np.concatenate([goals[::2] + moved[0], goals[::2], goals[::2] + moved[-1]])
+        for y in BACK:
+            for x in beside:
+                eye = Vector((x * self.side, y, 0.7 + self.land[x, y]))
                 yaw, pitch, half, far = look(eye, places)
                 hidden = covered(eye, yaw, pitch, half, view.front)
                 # what is above 40 degrees or wider than the wide shot looks distorted
                 cost = 4 * max(0, math.degrees(pitch) - 40) + 60 * max(0, half - 0.7) + 3 * hidden + 2 * (hidden > 0) + abs(x) + (shots.AIM.y - y) * 0.3
+                if best and cost >= best[0]:
+                    continue
+                cost += 24 * self.blocked(graph, eye, goals)
                 if best is None or cost < best[0]:
                     best = cost, eye, yaw, pitch, half, far, hidden > 0
         _, eye, yaw, pitch, half, far, crowded = best
+        if close:
+            crowded = crowded or any(covered(eye, *look(eye, places + m)[:3], view.front) > 0 for m in moved[::12])
         pitch -= math.atan(0.14 * half)  # higher in the picture, clear of the captions
         aim = eye + Vector((math.sin(yaw) * far, math.cos(yaw) * far, math.tan(pitch) * far))
-        return dict(aim=aim, distance=far, lens=min(135.0, max(16.0, shots.SENSOR / 2 / half)), up=eye.z - aim.z, yaw=-yaw,
+        turn = dict(turn=lambda f: Vector(moved[min(f, last) - first])) if close else {}
+        return dict(**turn, aim=aim, distance=far, lens=min(135.0, max(16.0, shots.SENSOR / 2 / half)), up=eye.z - aim.z, yaw=-yaw,
                     push=1 + 1.0 / far, orbit=math.radians(1.5), pan=0.03 * far, blur=2 if close else 0.8, crowded=crowded)
 
 
@@ -309,7 +371,8 @@ def covered(eye, yaw, pitch, half, others):
 
 
 class OnStage:
-    """Stands in for a giant when effects look for a place: at the same spot in the picture, but on the stage."""
+    """Stands in for a giant when effects look for a place: at the same spot in the picture, but on the stage. What was
+    made there is then put `far` away, where the giant really is."""
 
     def __init__(self, giant, view):
         self.giant, self.view, self.objects = giant, view, giant.act.objects
@@ -323,10 +386,69 @@ class OnStage:
         g = self.giant
         return max(self.view.on_stage(g.face(f) + Vector((0, 0, 0.7 * g.head_size))).z for f in (first, (first + last) // 2, last))
 
+    def around(self, f):
+        """(the middle of its body, half its width, half its height)."""
+        body = [self.view.on_stage(Vector(p)) for p in self.giant.points(f, main=True)[::10]]
+        x, z = ([p[k] for p in body] for k in (0, 2))
+        return Vector(((min(x) + max(x)) / 2, self.home.y, (min(z) + max(z)) / 2)), (max(x) - min(x)) / 2, (max(z) - min(z)) / 2
 
-def leave_out(act, first, last, frames):
-    """Doesn't show an actor during a shot."""
-    for o in {*act.objects, *act.props, *act.holder.children_recursive}:
+    def chest(self, f):
+        """The thickest part of its body: (place, radius)."""
+        body = np.array([self.view.on_stage(Vector(p)) for p in self.giant.points(f, main=True)[::10]])
+        return Vector((np.median(body[:, 0]), self.home.y, np.median(body[:, 2]))), 0.25 * np.ptp(body[:, 2])
+
+    def far(self, things, f, ground=False):
+        """Moves what was made on the stage to where the giant is in a frame, and makes it larger by as much, so that the
+        wide shot still shows it in the same place; `ground`: what belongs to its feet."""
+        size = (self.giant.face(f).y - self.view.eye.y) / (self.home.y - self.view.eye.y)
+        root = bpy.data.objects.new("fx_far", None)
+        bpy.context.scene.collection.objects.link(root)
+        root.scale = (size,) * 3
+        root.location = self.view.eye * (1 - size)
+        if ground:
+            legs = self.giant.points(f)
+            legs = legs[legs[:, 2] < legs[:, 2].min() + 0.1 * np.ptp(legs[:, 2])]
+            root.location = Vector((legs[:, 0].mean(), legs[:, 1].min(), legs[:, 2].min())) - size * (self.home + self.walked(f))
+        for o in things:
+            o.parent = root
+
+
+def necks_of(rig, head):
+    """The bones from the shoulders to the head, with their share of a movement."""
+    chain, bone = [head], rig.data.bones[head].parent
+    while bone and len(chain) < 4 and bone.name.lower().startswith(("neck", "shoulders", "chest")):
+        chain.append(bone.name)
+        bone = bone.parent
+    return [(name, 1 / len(chain)) for name in chain]
+
+
+def gestures(act, frames, fps):
+    """What it does with its neck when the model has no movement for an action: (to the side, up) in degrees for every frame."""
+    side, up = np.zeros(frames), np.zeros(frames)
+    for i in act.alone:
+        name, (_, first, last, _) = act.names[i], act.parts[i]
+        t = np.arange(last - first + 1) / fps
+        part = slice(first - 1, last)
+        if name == "eat":  # down to the plants, and it chews
+            there = np.minimum(1, np.minimum(t, t[-1] - t if last < frames else t) / 1.2).clip(0)
+            up[part] = there * (4 * np.sin(t * 9) * (t > 1) - act.giant.reach)
+            side[part] = -math.copysign(ASIDE, act.giant.heading) * there
+        elif name == "look-around":
+            side[part], up[part] = 42 * np.sin(t * 1.5), 8 + 5 * np.sin(t * 0.9)
+        elif name in ("talk", "nod"):
+            up[part] = (5 if name == "talk" else 14) * np.sin(t * 5)
+        elif name in ("shake-head", "dance", "wave"):
+            side[part] = 20 * np.sin(t * 4)
+    return acting.smooth(side, fps, 0.5), acting.smooth(up, fps, 0.5)
+
+
+def parts_of(act):
+    return {*act.objects, *act.props, *act.holder.children_recursive}
+
+
+def leave_out(things, first, last, frames):
+    """Doesn't show things during a shot."""
+    for o in things:
         if o.type != "MESH":
             continue
         own = o.animation_data.action if o.animation_data else None
@@ -358,11 +480,26 @@ def box_of(root):
     return (corners.min(axis=0), corners.max(axis=0), corners) if len(corners) else None
 
 
+def in_front(resting, view, roots, frames):
+    """Butterflies that cross a giant in the picture, where they look like spots on it: [(butterfly, where)]."""
+    small = [o for o in roots if o.name.split(".")[0] == "butterfly"]
+    flat = np.concatenate([view.project(points)[:, :2] for points in resting])
+    found = {}
+    for f in range(1, frames + 1, 12) if small else ():
+        bpy.context.scene.frame_set(f)
+        bpy.context.view_layer.update()
+        for o in small:
+            at = np.array(o.matrix_world.translation)
+            if np.hypot(*((flat - view.project(at[None])[0, :2]) * (9 / 16, 1)).T).min() < 0.06:
+                found.setdefault(o, at)
+    return list(found.items())
+
+
 def clear(giants, view, roots, frames):
     """Takes away trees and such where a giant stands or walks, and those that would hide it."""
     bodies = [g.points(f) for g in giants for f in sorted({1, 1 + frames // 3, 1 + 2 * frames // 3, frames})]
+    bodies += [points for g in giants for points in g.dips]
     resting = [g.points(max(1, frames // 2), main=True) for g in giants]
-    gone = []
     driving = [o for o in roots if o.animation_data and o.animation_data.action and any(c.data_path == "location" for c in o.animation_data.action.fcurves)]
     crash, ways = set(), {o: [] for o in driving}  # cars that would drive through it, and the way of everything that moves
     for f in range(1, frames + 1, 5) if driving else ():
@@ -380,6 +517,7 @@ def clear(giants, view, roots, frames):
                 crash.add(root)
     bpy.context.scene.frame_set(1)
     bpy.context.view_layer.update()
+    gone = in_front(resting, view, roots, frames)
     for root in roots:
         box = box_of(root)
         if not box or "cloud" in root.name.lower():

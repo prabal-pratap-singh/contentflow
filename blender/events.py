@@ -534,9 +534,8 @@ def electricity(e, stage, crowd):
     act, target = stage.acts.get(e.get("on")), stage.latest(e)
     follow = lambda f: Vector()
     if act:
-        tall = stage.top_of(act, max(1, e["first"]), max(1, e["first"]))
-        at, wide, high, follow = act.home.copy(), 0.3 * tall + 0.1, tall * 0.5, act.walked
-        at.z = tall * 0.52
+        at, wide, high = stage.around(act, max(1, e["first"]))
+        wide, high, follow = 0.86 * wide, 0.96 * high, act.walked
     elif target:
         at, wide, high = target[0].copy(), target[1] * 1.0, target[1] * 1.0
     else:
@@ -580,7 +579,7 @@ def smoke_puff(e, stage, crowd):
     act, target = stage.acts.get(e.get("on")), stage.latest(e)
     if act:
         tall = stage.top_of(act, max(1, e["first"]), max(1, e["first"]))
-        at, size = act.home + act.walked(max(1, e["first"])), 0.42 * tall
+        at, size = act.home + act.walked(max(1, e["first"])), 0.42 * tall if tall < 3 else 1.26 * (tall / 3) ** 0.3  # not the whole picture for a giant
         at.z = 0.45 * tall
         at.y -= 0.6 * tall  # in front of somebody, or the nose sticks out
     elif target:

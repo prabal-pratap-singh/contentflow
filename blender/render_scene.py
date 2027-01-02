@@ -360,7 +360,7 @@ class Act:
         self.name, self.holder, self.objects = name, holder, objects
         self.swims = holder in swimmers
         self.giant = None  # giants.Giant for who doesn't fit on the stage
-        self.parts = acting.schedule(wanted, frames, fps, starts)
+        self.parts = acting.schedule(wanted, frames, fps, starts, grazes=not any(o.type == "ARMATURE" and motions.can_play(o, "eat") for o in objects))
         names = [motions.named(a) for a, *_ in self.parts]
         self.trips = interact.trips(self.parts, names, enter, others)
         armatures = [o for o in objects if o.type == "ARMATURE"]
@@ -832,7 +832,12 @@ if happenings:
     if giant_view:
         nearest = giant_view.like_usual()
     there = {name: giants.OnStage(act.giant, giant_view) if act.giant else act for name, act in acts.items()}
-    spots = effects.build(happenings, there, top_of, nearest, spec, frames, fps, scene)
+    close_by = np.zeros(frames)
+    for shot, first, last in planned:
+        if shot.get("view", "wide") in shots.NEAR:
+            star = acts.get(shot.get("on")) or next(iter(everybody), None)
+            close_by[first - 1:last] = 2 if star and star.giant else 1
+    spots = effects.build(happenings, there, top_of, nearest, spec, frames, fps, scene, close_by)
 
 heights = {name: measures_of[act.holder][0] for name, act in acts.items()}
 stage = interact.perform(acts, spots, happenings, heights, head_of, frames, fps, scene)
@@ -845,8 +850,9 @@ for number, (shot, first, last) in enumerate(planned):
     elif star.giant:
         frame = star.giant.near(giant_view, view == "close-up", first, last)
         for act in on_stage.values() if frame["crowded"] else ():
-            giants.leave_out(act, first, last, frames)
-        shots.film(scene, number, first, last, view, move, frame, star.walked if view == "close-up" else lambda f: Vector(), star.giant.face)
+            giants.leave_out(giants.parts_of(act), first, last, frames)
+        giants.leave_out([o for o in bpy.data.objects if o.name.startswith("butterfly")], first, last, frames)  # they'd fly across its face
+        shots.film(scene, number, first, last, view, move, frame, lambda f: Vector(), star.giant.face)
     else:
         what = subject(star, first, last)
         face = what["at"] - Vector((0, 0.35 * what["head_size"], 0))

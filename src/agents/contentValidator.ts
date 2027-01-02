@@ -1,6 +1,7 @@
 import type { Agent, AgentContext } from '../core/agent.js';
 import type { ContentBrief, Script, ValidationIssue, ValidationReport } from '../core/types.js';
 import { CONTENT_POLICY, PLATFORM_SPECS } from '../policies/platformGuidelines.js';
+import { EFFECT_NAMES, SHAPES } from '../policies/effects.js';
 import { totalDuration } from './scriptWriter.js';
 
 interface Input {
@@ -8,13 +9,17 @@ interface Input {
   brief: ContentBrief;
 }
 
+/** So many drafts are rewritten for facts and for what isn't shown. */
+const FACT_REWRITES = 2;
+
 const IP_TERMS = /\b(minecraft|roblox|steve|alex|herobrine|creeper|enderman|noob|bacon hair|mario|pikachu|mickey|spongebob|fortnite)\b/i;
 
 /**
  * Two layers:
  *  1. Deterministic rules (cheap, never hallucinate): banned phrases, IP names, limits.
  *  2. LLM policy review against Instagram + YouTube guidelines for judgement calls.
- * Any "block" issue rejects the script and sends feedback to the Script Writer.
+ * Any "block" issue rejects the script and sends feedback to the Script Writer. A "fix" (a wrong fact, something that
+ * is named but not shown) does so too, but only for the first drafts: a video isn't lost for it.
  */
 export class ContentValidatorAgent implements Agent<Input, ValidationReport> {
   readonly name = 'content-validator';
@@ -28,9 +33,14 @@ export class ContentValidatorAgent implements Agent<Input, ValidationReport> {
       system: `You are a trust & safety reviewer for Instagram Reels and YouTube Shorts.
 Block if the script falls into any of: ${CONTENT_POLICY.blockCategories.join('; ')}.
 Warn (do not block) for: ${CONTENT_POLICY.warnCategories.join('; ')}.
+Also check the facts and what is shown. These are mistakes that viewers will point out, so raise them with severity "fix":
+- Every size, weight, age, number, record and comparison. Is it true as it is said, and true for this species? "The biggest animal ever" is the blue whale, so a dinosaur can only be among the largest LAND animals. Wrong, exaggerated ("a footprint bigger than a car") or absolute ("never stopped growing") → "fix", with the correct line. Uncertain or disputed → "fix": soften it ("scientists think"). Leave alone what is correct.
+- A name that suggests the wrong species or person, such as "Rex" for a long-necked dinosaur.
+- Something that the narration presents as visible but that no effect, object, action, character or setting of that scene shows. Talking about ideas, causes and the past is fine. The effects, objects ("show") and actions that exist: ${[...EFFECT_NAMES, ...SHAPES].join(', ')}.
+- A hook that the video doesn't answer.
 Be precise: only raise real problems, cite the scene id, and say exactly how to fix it.`,
       prompt: `Audience: ${brief.audience ?? 'general 13+'}\nScript:\n${JSON.stringify(script, null, 2)}\n
-Return {"issues":[{"severity":"block"|"warn","rule":string,"platform":"instagram"|"youtube"|"all","detail":string,"sceneId"?:string}]} — empty array if clean.`,
+Return {"issues":[{"severity":"block"|"fix"|"warn","rule":string,"platform":"instagram"|"youtube"|"all","detail":string,"sceneId"?:string}]} — empty array if clean.`,
       fast: false,
       reasoning: 'low',
       validate: (r) => (Array.isArray(r?.issues) ? undefined : 'issues must be an array'),
@@ -38,7 +48,8 @@ Return {"issues":[{"severity":"block"|"warn","rule":string,"platform":"instagram
     });
     issues.push(...review.issues);
 
-    const blocks = issues.filter((i) => i.severity === 'block');
+    // the reviewer looks at every new draft with fresh eyes and always finds something: it has to end
+    const blocks = issues.filter((i) => i.severity === 'block' || (i.severity === 'fix' && (script.version ?? 1) <= FACT_REWRITES));
     const report: ValidationReport = {
       approved: blocks.length === 0,
       issues,

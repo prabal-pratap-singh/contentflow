@@ -23,7 +23,7 @@ const SHAPE_WORDS: Partial<Record<ShapeName, string>> = {
   raindrop: 'water-drop droplet drop teardrop', planet: 'earth globe world', star: 'gold-star', heart: 'love', lightning: 'bolt thunderbolt', flame: 'fire',
   leaf: 'leaves', coin: 'money gold cash dollar', 'light-bulb': 'bulb lamp idea', crystal: 'gem diamond jewel ruby', 'magnifying-glass': 'magnifier loupe',
   atom: 'molecule', dna: 'gene helix double-helix', clock: 'watch time timer stopwatch', rocket: 'spaceship rocketship spacecraft', trophy: 'award prize medal cup',
-  'music-note': 'note music melody', snowflake: 'ice-crystal',
+  'music-note': 'note music melody', snowflake: 'ice-crystal', 'dinosaur-footprint': 'footprint dino-footprint dinosaur-track fossil-footprint',
 };
 
 /** "Heavy Rain" → "heavy-rain" */

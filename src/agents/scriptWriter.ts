@@ -5,6 +5,7 @@ import { VIDEO_STYLES } from '../policies/videoStyles.js';
 import { repairEffects, wishesIn, type Wish } from '../policies/effectRepair.js';
 import { EFFECTS, MAX_EFFECTS, MAX_LABEL, SHAPES, effectsProblem } from '../policies/effects.js';
 import { targetsProblem } from '../policies/continuity.js';
+import { actionsOf } from '../policies/shots.js';
 import { SCENE_SETTINGS, SETTING_NAMES, TIMES_OF_DAY } from '../policies/sceneSettings.js';
 import { WishList } from '../services/wishList.js';
 import { listMusicChoices, type GenreMoods } from '../services/musicLibrary.js';
@@ -49,14 +50,24 @@ Rules:
   has them, and let the characters react, for example look up, point at it or run. Big events (explosion, volcano,
   tornado, meteor, earthquake) only when the narration is about them, at most one per scene, on the word that names them. Effects above the characters are only seen in a wide shot.
 - "visual" describes only what the characters, setting, actions and effects of the scene can show. Nothing else
-  appears on screen, so don't promise more.
+  appears on screen, so don't promise more. The narration follows the same rule: a thing it names as if the viewer can
+  see it (a footprint, an egg, a tree that is eaten) is in the scene as an effect, an action or part of the setting.
+  If there is no way to show it, tell it differently. This matters most for the hook: show what it is about at once.
 - Film each scene in 1–3 shots of at least 2 s. "wide" shows everybody, "medium" one character from the waist up,
   "close-up" its face; "on" names that character. Start a new place with a wide shot, show feelings and punchlines
   in close-up, and use wide for actions of the whole body (jump, dance, run, throw). Vary the shots between scenes.
-- Facts must be accurate; soften anything uncertain ("scientists think…").
+- Who the video is about does something in every scene, not only idle. Huge animals, dinosaurs and robots can walk, eat
+  (they lower their head to the plants), look-around, run and nod. Give them a close-up or medium shot at least every
+  third scene, and a wide shot with a person or something of known size when the narration is about how big they are.
+- Facts must be accurate; soften anything uncertain ("scientists think…"). Check every size, weight, age, number and
+  record: say what it is compared with (the largest LAND animal, not the largest animal: that is the blue whale), don't
+  exaggerate with comparisons ("bigger than a car") unless they are true, and avoid "always", "never" and "nonstop".
+- A name must not suggest the wrong species, for example "Rex" only for a T. rex.
 - Every scene happens in ONE setting from the list below; pick the one that matches where it takes place
   (e.g. anything in water → underwater or riverbank). Change setting between scenes only when the story moves.
-- CTA must be a natural invitation (follow / watch next part) — no engagement bait.
+- The video always ends with the CTA, spoken: the narration of the last scene ends with the exact text of "cta", and
+  that scene is long enough for it. It is one short, natural invitation to follow that fits the topic ("Follow for more
+  giant mysteries.") — no engagement bait.
 - Avoid everything in this list: ${CONTENT_POLICY.blockCategories.join('; ')}.`;
 
 /** The JSON shape we ask for. `music` is only asked for when there are music folders to choose from. */
@@ -126,7 +137,8 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
     ].filter(Boolean).join('\n');
 
     const wishes = new Map<string, Wish>(); // of every answer, also of one that is corrected later
-    const draft = await ctx.llm.json<Omit<Script, 'version'>>({
+    let first = true; // what only makes it better is asked for once; a script isn't lost for it
+    const draft = withInvitation(await ctx.llm.json<Omit<Script, 'version'>>({
       task: 'script.write',
       system: SYSTEM,
       prompt,
@@ -134,7 +146,9 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
       reasoning: 'medium',
       validate: (s) => {
         for (const w of wishesIn(s?.scenes)) wishes.set(`${w.kind} ${w.name}`, w);
-        return validateScript(s, brief) ?? validateMusic(s, musicChoices);
+        const problems = [validateScript(s, brief) ?? validateMusic(s, musicChoices), first ? directionProblem(s) : undefined].filter(Boolean);
+        first = false;
+        return problems.length ? problems.join('; ') : undefined;
       },
       // one effect that doesn't exist isn't worth losing the script
       repair: (s) => {
@@ -145,7 +159,7 @@ export class ScriptWriterAgent implements Agent<Input, Script> {
         return { ...s, scenes: fixed.map((f) => f.scene) };
       },
       mock: () => mockScript(brief, version, musicChoices),
-    }).finally(() => rememberWishes([...wishes.values()], ctx));
+    }).finally(() => rememberWishes([...wishes.values()], ctx)));
     const script: Script = { ...draft, version };
     ctx.log(`script v${version} written`, {
       scenes: script.scenes.length,
@@ -174,7 +188,7 @@ function validateScript(s: Omit<Script, 'version'>, brief: ContentBrief): string
   if (!s.characters?.length) return 'characters[] is empty';
   const names = new Set(s.characters.map((c) => c.name));
   for (const sc of s.scenes) {
-    if (!(sc.durationSec >= 2 && sc.durationSec <= 12)) return `${sc.id}: durationSec must be 2–12`;
+    if (!(sc.durationSec >= 2 && sc.durationSec <= LONGEST_SCENE)) return `${sc.id}: durationSec must be 2–12`;
     const unknown = sc.characters.filter((c) => !names.has(c));
     if (unknown.length) return `${sc.id}: unknown characters ${unknown.join(', ')}`;
     if (!SETTING_NAMES.includes(sc.setting!)) return `${sc.id}: setting "${sc.setting}" is not one of: ${SETTING_NAMES.join(', ')}`;
@@ -189,6 +203,41 @@ function validateScript(s: Omit<Script, 'version'>, brief: ContentBrief): string
     return `total duration ${total}s is too far from target ${brief.targetDurationSec}s`;
   }
   return undefined;
+}
+
+const plainWords = (text?: string) => (text ?? '').toLowerCase().replace(/['’]/g, '').split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).join(' ');
+
+/** Whether the video ends with the invitation to follow. */
+const invites = (s: Pick<Script, 'scenes' | 'cta'>) => !plainWords(s.cta) || ` ${plainWords(s.scenes.at(-1)?.narration)}`.endsWith(` ${plainWords(s.cta)}`);
+
+/** Only idles, or stands and talks: fine for a scene, dull for a whole video. */
+const STANDING = /^(idle|talk|look-around)$/;
+const NEAR_EVERY = 3;
+
+/** What makes a correct script dull or unfinished. Returning a message asks the model to improve it. */
+export function directionProblem(s: Pick<Script, 'scenes' | 'cta' | 'characters'>): string | undefined {
+  if (!Array.isArray(s?.scenes) || !Array.isArray(s.characters)) return undefined;
+  const problems: string[] = [];
+  if (!s.cta) problems.push('"cta" is missing: one short invitation to follow');
+  else if (!invites(s)) problems.push(`${s.scenes.at(-1)?.id}: the narration of the last scene must end with the exact text of "cta": "${s.cta}"`);
+  for (const { name } of s.characters) {
+    const seen = s.scenes.filter((sc) => sc.characters?.includes(name));
+    if (seen.length < NEAR_EVERY) continue;
+    if (seen.every((sc) => actionsOf(sc, name).every((a) => STANDING.test(a)))) problems.push(`${name} is in ${seen.length} scenes and only stands there: give it something to do that fits the story (walk, eat, point, jump…)`);
+    if (!seen.some((sc) => sc.shots?.some?.((shot) => shot?.view !== 'wide' && shot?.on === name))) problems.push(`${name} is in ${seen.length} scenes but never seen from near: add a medium or close-up shot "on" ${name}`);
+  }
+  return problems.length ? problems.join('; ') : undefined;
+}
+
+const LONGEST_SCENE = 12;
+
+/** Makes sure the invitation is spoken, also when the model forgot it twice. */
+export function withInvitation<T extends Pick<Script, 'scenes' | 'cta'>>(s: T): T {
+  if (invites(s)) return s;
+  const last = s.scenes.at(-1)!;
+  const narration = `${last.narration.trim().replace(/([^.!?…。！？।])$/, '$1.')} ${s.cta.trim()}`;
+  const durationSec = Math.min(LONGEST_SCENE, Math.round((last.durationSec + s.cta.trim().split(/\s+/).length / 2.5) * 10) / 10);
+  return { ...s, scenes: [...s.scenes.slice(0, -1), { ...last, narration, durationSec }] };
 }
 
 /** The chosen genre and mood must be real folder names. Returning a message asks the model to fix it. */
@@ -221,16 +270,17 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
     { narration: `So next time someone asks, you will know the real answer.`, visual: `${hero.name} high-fives ${sidekick.name}`, act: 'wave', cam: 'push-in', text: 'Now you know', fx: [{ effect: 'rainbow', at: 'know' }] },
     { narration: `There is even more to this story, and it gets weirder.`, visual: `Camera pulls back to reveal a huge world`, act: 'jump', cam: 'orbit', text: 'Part 2 soon' },
   ];
+  const cta = version === 1 ? 'Comment "MORE" to get part 2!' : 'Follow so you catch part 2.';
   // pace each scene to its narration (~2.5 words/s) and repeat beats until the target length
   const scenes: Script['scenes'] = [];
-  for (let i = 0, total = 0; total < brief.targetDurationSec - 2; i++) {
+  for (let i = 0, total = 0; total < brief.targetDurationSec - 2 - cta.split(' ').length / 2.5; i++) {
     const b = beats[i % beats.length];
     const chars = i % 2 ? [hero.name, sidekick.name] : [hero.name];
     const durationSec = Math.round((b.narration.split(/\s+/).length / 2.5 + 0.6) * 10) / 10;
     total += durationSec;
     scenes.push({
       id: `s${i + 1}`, durationSec, narration: b.narration, visual: b.visual, characters: chars,
-      actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? [b.act === 'point' ? { do: 'point', to: 'effect' } : b.act, 'talk'] : ['idle', { do: 'talk', to: hero.name }]])),
+      actions: Object.fromEntries(chars.map((c) => [c, c === hero.name ? [b.act === 'point' ? { do: 'point', to: 'effect' } : b.act, 'talk'] : [i % 4 === 1 ? 'jump' : 'idle', { do: 'talk', to: hero.name }]])),
       shots: [{ view: 'wide', move: b.cam as 'static' }, { view: i % 3 ? 'medium' : 'close-up', on: chars[chars.length - 1], move: 'push-in' }], onScreenText: b.text,
       effects: b.fx,
       setting: i === 3 ? 'beach' : home, timeOfDay: i === 4 ? 'sunset' : 'day',
@@ -240,8 +290,7 @@ function mockScript(brief: ContentBrief, version: number, musicChoices: GenreMoo
     title: `${t}, explained`,
     hook: beats[0].narration,
     characters: [hero, sidekick],
-    scenes,
-    cta: version === 1 ? 'Comment "MORE" to get part 2!' : 'Follow so you catch part 2.',
+    ...withInvitation({ scenes, cta }),
     hashtags: ['science', 'didyouknow', 'learnsomething', 'animation', '3danimation', 'facts'],
     description: `A quick animated explainer: ${t}.`,
     music: mockMusic(musicChoices),

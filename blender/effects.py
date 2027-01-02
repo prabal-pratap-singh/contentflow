@@ -18,6 +18,7 @@ from mathutils import Vector
 
 import acting
 import events
+import giants
 import fxkit as kit
 import sets
 import shots
@@ -29,6 +30,7 @@ GROW = 1.1  # seconds in which a beam or a rainbow crosses the picture
 OPEN_SKY = ("meadow", "riverbank", "lake", "ocean", "beach", "sky", "desert", "snow", "farm", "park", "alien-planet")
 OVERHEAD = ("object", "picture", "light-beam", "rainbow", "question-mark", "arrow", "lightning", "shooting-star",
             "explosion", "fireworks", "volcano", "meteor", "tornado", "aurora", "portal", "sun-rays")  # not in the picture in a near shot
+AROUND = ("sparkles", "light-beam", "arrow", "question-mark", "electricity", "smoke-puff", "splash", "sound-waves")  # go with who they belong to, also far away
 SLOTS = {"left": -1, "center": 0, "right": 1}
 DEPTH = 1.6  # just behind the actors, who stand at y = 1
 
@@ -183,6 +185,14 @@ class Stage:
     def heads(self, e):
         return max((self.top_of(a, max(1, e["first"]), e["last"]) for a in self.acts.values()), default=0.0)
 
+    def around(self, act, first):
+        """(the middle of somebody before all steps, half the width, half the height)."""
+        if isinstance(act, giants.OnStage):
+            middle, wide, high = act.around(first)
+            return middle - act.walked(first), wide, high
+        top = self.top_of(act, first, first)
+        return Vector((act.home.x, act.home.y, top / 2 + 0.1)), 0.35 * top + 0.15, top / 2 + 0.1
+
     def slot(self, e, others):
         """left, center or right: the wanted one, or the next that is free at that time."""
         on = e.get("on")
@@ -292,9 +302,7 @@ def sparkles(e, stage, crowd):
     act, target = stage.acts.get(e.get("on")), stage.latest(e)
     follow = lambda f: Vector()
     if act:
-        top = stage.top_of(act, max(1, e["first"]), max(1, e["first"]))
-        centre, wide, high = act.home.copy(), 0.35 * top + 0.15, top / 2 + 0.1
-        centre.z = top / 2 + 0.1
+        centre, wide, high = stage.around(act, max(1, e["first"]))
         follow = act.walked
     elif target:
         centre, wide, high = target[0], target[1] * 1.25, target[1] * 1.2
@@ -302,6 +310,7 @@ def sparkles(e, stage, crowd):
         wide, high = stage.half_width(1.0) * 0.8, stage.heads(e) / 2 + 0.3
         centre = Vector((0, 1, high))
     size = 0.1 * stage.half_width(1.0) + 0.05
+    low = 0.06 if not isinstance(act, giants.OnStage) else -9.0
 
     def star(k):
         u, v = k.uv()
@@ -318,7 +327,7 @@ def sparkles(e, stage, crowd):
         around = k.dice_of(n, again) * math.tau  # every time in another place
         far = k.dice_of(n, again) ** 0.5 * 0.5 + 0.62
         flash = (age * math.pi).sin() ** 2 * (0.75 + 0.25 * (t * 23 + n).sin())
-        at = k.vec(around.cos() * far * wide, -0.2 - 0.3 * k.dice(), (around.sin() * far * high + 0.16 * age).max(0.06 - centre.z))
+        at = k.vec(around.cos() * far * wide, -0.2 - 0.3 * k.dice(), (around.sin() * far * high + 0.16 * age).max(low - centre.z))
         return {"at": at, "size": (0.25 + 0.75 * k.dice() ** 3) * size * flash * k.track(kit.rising(e, 0.35, 0.4)), "turn": k.vec(0.0, 0.3 * (age - 0.5), 0.0)}
     holder = kit.swarm("sparkles", spark, 46, shine)
     path = np.array([follow(f) for f in range(1, stage.frames + 1)])
@@ -346,16 +355,28 @@ def progress(e, delay, seconds):
 
 
 def light_beam(e, stage, crowd):
-    """From the upper left onto the object that is there, and out of it as a fan of colours."""
-    centre, radius = stage.latest(e) or stage.overhead(e, crowd)
+    """From the upper left onto the object that is there, and out of it as a fan of colours; or onto somebody."""
+    act = stage.acts.get(e.get("on"))
+    if act:
+        first = max(1, e["first"])
+        if isinstance(act, giants.OnStage):
+            centre, radius = act.chest(first)
+        else:
+            centre, _, radius = stage.around(act, first)
+            centre += act.walked(first) + Vector((0, 0, 0.35 * radius))
+    else:
+        centre, radius = stage.latest(e) or stage.overhead(e, crowd)
     half = stage.half_width(DEPTH)
     y = centre.y + 0.05  # through the middle of the object
     hit = Vector((centre.x, y, centre.z))
     start = Vector((-half * 1.3, y, min(stage.top(DEPTH) * 1.05, centre.z + 0.5 * (centre.x + 1.3 * half))))
     thick = max(0.1, 0.34 * radius)
 
-    def beam(name, a, b, delay, seconds, much):
+    def beam(name, a, b, delay, seconds, much, soft=0.0):
+        """`soft`: over this part it fades out at its end."""
         come, gone = progress(e, delay, seconds)
+        if isinstance(act, giants.OnStage):
+            gone = gone * (np.broadcast_to(stage.near, kit.frames) < 2)  # from near it would be right across its face
         across = Vector(((b - a).z, 0, -(b - a).x)).normalized() * thick
         long = (b - a).length
 
@@ -366,7 +387,7 @@ def light_beam(e, stage, crowd):
             # fine dust in the light makes streaks that drift along it
             dust = k.noise(k.vec(along * long * 0.5 - k.clock() * 0.25, v * 3.5, 0.0), 1.6, 3)
             body = (1 - side).clip() ** 1.6 * (0.5 + 0.7 * dust) + (1 - side * 3.4).clip() * 0.7
-            return k.mix((1 - side * 2).clip(), "#ffe7a8", "#fffef4"), (body * much * k.smooth(0.0, 0.12, k.track(come) - along) * k.track(gone)).clip(), 2.6
+            return k.mix((1 - side * 2).clip(), "#ffe7a8", "#fffef4"), (body * much * k.smooth(0.0, 0.12, k.track(come) - along) * (k.smooth(0.0, soft, 1 - along) if soft else 1.0) * k.track(gone)).clip(), 2.6
         kit.solid(name, [tuple(p) for p in (a - across, b - across, b + across, a + across)], [(0, 1, 2, 3)], kit.sprite(name, draw), uvs=[(-1, -1), (1, -1), (1, 1), (-1, 1)])
         mote = kit.sphere("mote", 1, kit.sprite("mote", lambda k: ("#fffbe0", 1.0, 5.0)), 6)
 
@@ -377,8 +398,11 @@ def light_beam(e, stage, crowd):
             return {"at": k.vec(a.x + (b.x - a.x) * s + across.x * w, y - 0.1, a.z + (b.z - a.z) * s + across.z * w), "size": 0.011 * k.dice(0.5, 1.4) * blink * (s < k.track(np.clip(come, 0, 1) * gone))}
         kit.swarm(f"{name}_motes", mote, 46, float_)
 
-    if not e.get("split"):
-        beam("beam", start, hit + (hit - start) * 0.9, 0, GROW * 0.8, 0.8)
+    if act or not e.get("split"):
+        beam("beam", start, hit + (hit - start) * (0.0 if act else 0.9), 0, GROW * 0.8, 0.8, 0.12 if act else 0.4)
+        if act:  # a glow behind them
+            come, gone = progress(e, GROW * 0.5, GROW * 0.5)
+            kit.halo("beam_hit", "#fff3c4", radius * 1.5, 1.4, 0.6, at=hit + Vector((0, 0.4 + 0.3 * radius, 0)), pulse=np.clip(come, 0, 1) * gone)
         return
     beam("beam", start, hit, 0, GROW * 0.5, 0.85)
     come, gone = progress(e, GROW * 0.45, GROW * 0.8)
@@ -444,9 +468,11 @@ MAKERS = {
 NOT_IN = {**weather.NOT_IN, **events.NOT_IN}
 
 
-def build(happenings, acts, top_of, distance, spec, frames, fps, scene):
-    """Makes them all. Returns where to look for the ones that are worth a look: {id(effect): place}."""
+def build(happenings, acts, top_of, distance, spec, frames, fps, scene, near=0.0):
+    """Makes them all. `near`: 1 in the frames of near shots, 2 in those of a giant. Returns where to look for the ones that are worth a
+    look: {id(effect): place}."""
     stage = Stage(acts, top_of, distance, spec, frames, fps)
+    stage.near = near
     small, spots = spec.get("setting") not in OPEN_SKY, {}
     big = [e for e in happenings if e["effect"] in ("object", "picture") or (e["effect"] == "rainbow" and small)]
     for e in happenings:
@@ -457,6 +483,8 @@ def build(happenings, acts, top_of, distance, spec, frames, fps, scene):
         if stage.spec.get("setting") in NOT_IN.get(e["effect"], ()):
             print(f"no {e['effect']} here")
             continue
+        if e["effect"] == "light-beam" and e.get("on") not in acts and not stage.latest(e) and acts:
+            e["on"] = next(iter(acts))  # there is nothing else to shine on
         taken, before = len(stage.taken), set(bpy.data.objects)
         kit.first, stage.look = e["first"], None
         MAKERS[e["effect"]](e, stage, max(1, crowd))
@@ -464,6 +492,9 @@ def build(happenings, acts, top_of, distance, spec, frames, fps, scene):
             o.visible_shadow = False
             if o.parent is None and not seen_by_itself(o):
                 hide_outside(o, e, frames)
+        who = acts.get(e.get("on"))
+        if isinstance(who, giants.OnStage) and e["effect"] in AROUND:
+            who.far([o for o in bpy.data.objects if o not in before and o.parent is None and o.location.z > -50], max(1, e["first"]), ground=e["effect"] == "splash")
         if len(stage.taken) > taken:
             spots[id(e)] = stage.taken[-1][3]
         elif stage.look:

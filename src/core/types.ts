@@ -102,7 +102,8 @@ export interface Script {
 
 // ---------- Validation ----------
 export interface ValidationIssue {
-  severity: 'block' | 'warn';
+  /** block: never publish it; fix: wrong or not shown, rewritten while there are drafts left; warn: only a remark. */
+  severity: 'block' | 'fix' | 'warn';
   rule: string;
   platform: Platform | 'all';
   detail: string;

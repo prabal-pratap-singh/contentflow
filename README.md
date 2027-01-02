@@ -103,6 +103,10 @@ blender/       make_character.py (procedural rigged people and animals), render_
   other (`blender/acting.py`), and each scene has 1–3 `shots` (wide, medium, close-up; `blender/shots.py`).
   An action can start on a word of the narration: `{ "do": "point", "at": "rainbow" }`.
   Scenes without shots get a simple plan from `src/policies/shots.ts`. Older scripts still render.
+- **Script rules.** The video ends with a spoken invitation to follow, whoever is in three or more scenes does something
+  and is seen from near, and the narration only names what is shown. The reviewer sends the first two drafts back for wrong
+  facts, exaggerated sizes and things that aren't shown; after that only the platforms' rules can stop a video
+  (`src/agents/scriptWriter.ts`, `contentValidator.ts`).
 - **Voice first.** The narration is recorded before rendering (`VOICING`). Its length decides how long each scene
   is, so a video can come out a bit longer or shorter than `--duration`. Takes are kept in `data/work/<jobId>/voice/`
   and reused on a retry.
@@ -110,7 +114,7 @@ blender/       make_character.py (procedural rigged people and animals), render_
   fire, fireflies, a shooting star, bubbles, confetti, a rainbow, a light-beam, sparkles, an arrow, a question-mark, an
   object or a picture; big events (explosion, fireworks, volcano, meteor, earthquake, tornado); light and magic (aurora,
   sun-rays, portal, electricity, smoke-puff); and splash, sound-waves or a shower of any object. Their names and what the script-writer reads are in `src/policies/effects.ts`; how they're built
-  in `blender/effects.py`, `weather.py` and `events.py`, the 24 objects in `objects.py`, and the tools for glows, glass and particles
+  in `blender/effects.py`, `weather.py` and `events.py`, the 25 objects in `objects.py`, and the tools for glows, glass and particles
   in `fxkit.py`. Weather also changes the light of the whole set. A close-up in which an effect would be out of view
   becomes a wide shot. When a script asks for an effect that doesn't exist, the model gets one chance to correct it; after
   that the closest one is used, or none, and the video goes on (`src/policies/effectRepair.ts`). `wishes` lists what was
@@ -120,7 +124,8 @@ blender/       make_character.py (procedural rigged people and animals), render_
   (`blender/interact.py`).
 - **Giants.** Somebody far too big for the stage, such as most dinosaurs, keeps the real size and stands behind it among
   the trees, filmed from close to the ground, so the size next to a person is right (`blender/giants.py`). Trees and cars
-  in its way are left out. It only walks the way it looks. Indoors, in the cave, the sky, the ocean and under water there
+  in its way are left out. It only walks the way it looks; without a movement of its own for it, it grazes, looks around
+  and nods with its neck. Its medium shot shows it from the chest up, and effects `on` it are as far away as it is. Indoors, in the cave, the sky, the ocean and under water there
   is no room for that, and everybody is made smaller instead.
 - **Bow and arrow.** `{ "do": "shoot", "to": "Pip" }` (or `"left"` / `"right"`, out of the picture) takes an arrow, draws
   and shoots; bow, quiver and arrow come by themselves. It needs 4–5 s. The archer stands further back than the others,

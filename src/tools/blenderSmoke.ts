@@ -140,6 +140,13 @@ const WITH_GIANTS: Case[] = [
     name: 'giant-pair', style: 'cartoon', setting: 'desert', timeOfDay: 'sunset', cast: ['t-rex', 'apatosaurus'],
     story: { seconds: 4, fps: 12, actions: [['walk'], ['idle']], shots: [{ view: 'wide', move: 'push-in' }] },
   },
+  { // grazes, and effects that are on it
+    name: 'giant-eats', style: 'cartoon', setting: 'farm', timeOfDay: 'day', cast: ['person', 'apatosaurus'],
+    story: {
+      seconds: 9, fps: 12, actions: [['talk'], ['eat', 'look-around']], shots: [{ view: 'wide' }, { view: 'medium', on: 'B' }, { view: 'close-up', on: 'B' }],
+      effects: [{ effect: 'sparkles', on: 'B', start: 1 }, { effect: 'light-beam', on: 'B', start: 2 }, { effect: 'confetti', start: 3 }],
+    },
+  },
 ];
 
 /** Blinking, and a mouth that follows the words (A) or stays closed (B). */

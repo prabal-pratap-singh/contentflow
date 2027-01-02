@@ -15,6 +15,7 @@ import acting
 import archery
 import effects
 import fxkit as kit
+import giants
 import motions
 import shots
 
@@ -284,6 +285,11 @@ class Scene:
             body[f - 1], side[f - 1] = b, max(-NECK, min(NECK, turn - b))
             up[f - 1] = max(-DOWN, min(UP, math.degrees(math.atan2(way.z, max(DEPTH, Vector((way.x, way.y)).length)))))
         body, side, up = (acting.smooth(v, self.fps, 0.5) for v in (body, side, up))
+        if act.giant and self.head_of(act):
+            rig, bone = self.head_of(act)
+            turned, raised = giants.gestures(act, self.frames, self.fps)
+            for name, share in giants.necks_of(rig, bone) if rig.name in act.rigs and (turned.any() or raised.any()) else ():
+                act.rigs[rig.name].add(name, [Quaternion((0, 0, 1), math.radians(s * share)) @ Quaternion((1, 0, 0), math.radians(-u * share)) for s, u in zip(turned, raised)])
         if np.ptp(body) > 0.1 or abs(body[0]) > 0.1:
             act.turn_more(np.radians(body))
         found = self.head_of(act)
