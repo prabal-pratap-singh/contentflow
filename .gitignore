@@ -4,3 +4,6 @@ data/
 .env
 # downloaded model packs (1.2 GB); converted ones live in assets/models
 assets/raw-models/
+# made by Python whenever Blender runs
+__pycache__/
+*.pyc
