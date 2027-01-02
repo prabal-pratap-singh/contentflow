@@ -83,3 +83,16 @@ test('other mistakes are still an error', async () => {
   const req = { task: 't', system: '', prompt: '', mock: () => 0, validate: () => 'too short', repair: (v: number) => v };
   await assert.rejects(askForJson(req, async () => '{}'), /too short/);
 });
+
+test('the giant sun needs a sunset and a free view', () => {
+  const at = (setting: Scene['setting'], timeOfDay: Scene['timeOfDay'], effect = 'giant-sun') =>
+    ({ id: 's1', durationSec: 5, narration: 'It was huge.', visual: '', characters: ['Dot'], setting, timeOfDay, effects: [{ effect }] }) as unknown as Scene;
+  assert.equal(effectsProblem(at('cliff', 'sunset')), undefined);
+  assert.match(effectsProblem(at('cliff', 'day'))!, /sunset/);
+  const repaired = repairEffects(at('desert', 'night', 'big sun'));
+  assert.equal(repaired.scene.timeOfDay, 'sunset');
+  assert.deepEqual(repaired.scene.effects, [{ effect: 'giant-sun' }]);
+  const forest = repairEffects(at('forest', 'day'));
+  assert.equal(forest.scene.timeOfDay, 'day');
+  assert.deepEqual(forest.scene.effects, []);
+});

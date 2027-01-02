@@ -39,6 +39,7 @@ _scene = None
 _frames = 1
 _fps = 30
 _style = "cartoon"
+_giant_sun = False
 _blocky = False  # roblox and minecraft: block trees, buildings and ground
 _rng = random.Random(0)
 
@@ -1475,6 +1476,12 @@ def farm(tod):
     worlds.farm(tod)
 
 
+def on_the_cliff(tod):
+    """Far hills and the sky; the rock is added when everybody has their place (cliff.py)."""
+    import cliff
+    cliff.build(tod, _giant_sun)
+
+
 SETTINGS = {
     "meadow": meadow,
     "forest": forest,
@@ -1497,15 +1504,17 @@ SETTINGS = {
     "alien-planet": alien_planet,
     "spaceship": spaceship,
     "farm": farm,
+    "cliff": on_the_cliff,
 }
 
 # sets that ignore time of day (they have their own lighting)
 INDOOR_LIKE = {"underwater", "cave", "space", "spaceship"} | ROOMS
 
 
-def build(setting, time_of_day, style, frames, fps, seed):
+def build(setting, time_of_day, style, frames, fps, seed, giant_sun=False):
     """Builds the whole set into the current scene. Raises on an unknown setting."""
-    global _scene, _frames, _fps, _style, _blocky, _rng
+    global _scene, _frames, _fps, _style, _blocky, _rng, _giant_sun
+    _giant_sun = giant_sun
     _scene = bpy.context.scene
     _frames, _fps = max(1, frames), fps
     _style = style if style in ("roblox", "minecraft") else "cartoon"  # older specs: animal, human

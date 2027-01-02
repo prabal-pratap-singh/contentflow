@@ -18,6 +18,7 @@ from mathutils import Vector
 
 import acting
 import events
+import giantsun
 import giants
 import fxkit as kit
 import sets
@@ -27,9 +28,9 @@ from objects import SHAPES  # noqa: F401 (interact.py uses them too)
 
 POP = 0.45  # seconds in which something appears
 GROW = 1.1  # seconds in which a beam or a rainbow crosses the picture
-OPEN_SKY = ("meadow", "riverbank", "lake", "ocean", "beach", "sky", "desert", "snow", "farm", "park", "alien-planet")
+OPEN_SKY = ("meadow", "riverbank", "lake", "ocean", "beach", "sky", "desert", "snow", "farm", "park", "alien-planet", "cliff")
 OVERHEAD = ("object", "picture", "light-beam", "rainbow", "question-mark", "arrow", "lightning", "shooting-star",
-            "explosion", "fireworks", "volcano", "meteor", "tornado", "aurora", "portal", "sun-rays")  # not in the picture in a near shot
+            "explosion", "fireworks", "volcano", "meteor", "tornado", "aurora", "portal", "sun-rays", "giant-sun")  # not in the picture in a near shot
 AROUND = ("sparkles", "light-beam", "arrow", "question-mark", "electricity", "smoke-puff", "splash", "sound-waves")  # go with who they belong to, also far away
 SLOTS = {"left": -1, "center": 0, "right": 1}
 DEPTH = 1.6  # just behind the actors, who stand at y = 1
@@ -464,8 +465,9 @@ def rainbow(e, stage, crowd):
 MAKERS = {
     "rainbow": rainbow, "light-beam": light_beam, "sparkles": sparkles, "arrow": arrow, "question-mark": question_mark,
     "object": grow_object, "picture": picture, **weather.MAKERS, **events.MAKERS,
+    "giant-sun": giantsun.notice,
 }
-NOT_IN = {**weather.NOT_IN, **events.NOT_IN}
+NOT_IN = {**weather.NOT_IN, **events.NOT_IN, "giant-sun": giantsun.NOT_IN}
 
 
 def build(happenings, acts, top_of, distance, spec, frames, fps, scene, near=0.0):

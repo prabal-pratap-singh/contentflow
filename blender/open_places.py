@@ -28,8 +28,7 @@ COLORS = {"Flat_Snow": "#f6faff", "Flat_Pink": "#ff6fae", "Flat_LightOrange": "#
           "Boat_DarkWood": "#9a5a30", "Boat_Wood": "#c98f55", "Crate_MI_WoodTrim": "#b98548"}
 
 
-def begin(tod, height, look, sun=1.0, sun_color=None):
-    m.LAND.update(height=height, edge=g.no_path)
+def load():
     m.load()
     if "Parasol" not in bpy.data.meshes:
         with bpy.data.libraries.load(FILE) as (src, dst):
@@ -41,6 +40,11 @@ def begin(tod, height, look, sun=1.0, sun_color=None):
                 v.co.x -= (low[0] + high[0]) / 2
                 v.co.y -= (low[1] + high[1]) / 2
                 v.co.z -= low[2]
+
+
+def begin(tod, height, look, sun=1.0, sun_color=None):
+    m.LAND.update(height=height, edge=g.no_path)
+    load()
     m.sky(tod, SKIES[look])
     s.lights(tod, sun_color=sun_color if tod == "day" else None, sun_strength=s.LIGHT[tod][2] * sun)
     if s._blocky:

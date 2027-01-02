@@ -117,5 +117,7 @@
   "human/two-headed-alien": {"height": 1.3},
   "human/walker-robot": {"height": 3.0},
   "human/witch": {"height": 1.95},
-  "human/woman": {"height": 1.66}
+  "human/woman": {"height": 1.66},
+  "minecraft/eagle": {"height": 0.9},
+  "roblox/eagle": {"height": 0.9}
 }

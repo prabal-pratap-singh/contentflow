@@ -15,7 +15,8 @@ const EFFECT_WORDS: Partial<Record<EffectName, string>> = {
   'light-beam': 'laser beam spotlight flashlight searchlight', sparkles: 'glitter sparkle twinkle shimmer', arrow: 'pointer',
   explosion: 'blast bomb boom detonation shock-wave', fireworks: 'firecracker', volcano: 'eruption lava', meteor: 'asteroid meteorite meteor-shower',
   earthquake: 'quake tremor', tornado: 'hurricane cyclone twister whirlwind', aurora: 'northern-light polar-light',
-  'sun-rays': 'sunlight sunbeam sunshine sun-beam god-ray', portal: 'wormhole vortex teleport time-machine', electricity: 'spark electric-shock shock electric-arc',
+  'sun-rays': 'sunlight sunbeam sunshine sun-beam god-ray', 'giant-sun': 'big-sun huge-sun sunset setting-sun',
+  portal: 'wormhole vortex teleport time-machine', electricity: 'spark electric-shock shock electric-arc',
   'smoke-puff': 'smoke poof smoke-cloud', splash: 'water-splash puddle', 'sound-waves': 'echo sound soundwave sound-ring',
   'question-mark': 'confusion',
 };
@@ -88,6 +89,11 @@ export function wishesIn(scenes: Scene[] | undefined): Wish[] {
 export function repairEffects(scene: Scene): { scene: Scene; changes: string[] } {
   const changes: string[] = [];
   const effects: SceneEffect[] = [];
+  const sun = Array.isArray(scene.effects) && scene.effects.some((e) => effectFor(e?.effect, e?.show)?.effect === 'giant-sun');
+  if (sun && scene.timeOfDay !== 'sunset' && !NOT_IN['giant-sun']!.includes(scene.setting!)) {
+    changes.push(`${scene.id}: sunset instead of ${scene.timeOfDay ?? 'day'}, for the giant-sun`);
+    scene = { ...scene, timeOfDay: 'sunset' };
+  }
   const words = scene.narration.split(/\s+/).filter(Boolean).map((text) => ({ text, start: 0, end: 0 }));
   if (scene.effects && !Array.isArray(scene.effects)) changes.push(`${scene.id}: left out its effects (not a list)`);
   for (const asked of Array.isArray(scene.effects) ? scene.effects : []) {

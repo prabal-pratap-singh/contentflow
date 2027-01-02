@@ -68,13 +68,15 @@ test('captions follow the words', () => {
 });
 
 test('Blender knows every effect and object, and the same places where they cannot be', async () => {
-  const [effects, weather, events, objects] = await Promise.all(['effects', 'weather', 'events', 'objects'].map((f) => readFile(`blender/${f}.py`, 'utf8')));
+  const [effects, weather, events, objects, sun] = await Promise.all(['effects', 'weather', 'events', 'objects', 'giantsun'].map((f) => readFile(`blender/${f}.py`, 'utf8')));
   const makers = [effects, weather, events].map((text) => text.match(/^MAKERS = \{[^}]*\}/m)![0]).join();
   for (const name of EFFECT_NAMES) assert.ok(makers.includes(`"${name}":`), `no maker for ${name}`);
   for (const list of ['REAL', 'PLAIN']) {
     const made = objects.match(new RegExp(`^${list} = \\{[^}]*\\}`, 'm'))![0];
     for (const name of SHAPES) assert.ok(made.includes(`"${name}":`), `no ${name} in ${list}`);
   }
-  const there = [weather, events].map((text) => text.slice(text.indexOf('NOT_IN = '))).join();
+  const places = (text: string) => text.match(/^NOT_IN = \(([^)]*)\)/m)![1].match(/[a-z-]+/g)!.sort();
+  assert.deepEqual(places(sun), [...NOT_IN['giant-sun']!].sort());
+  const there = [weather, events, effects].map((text) => text.slice(text.indexOf('NOT_IN = '))).join();
   for (const name of Object.keys(NOT_IN)) assert.ok(there.includes(`"${name}"`), `${name} is missing in NOT_IN`);
 });

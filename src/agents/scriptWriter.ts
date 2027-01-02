@@ -26,7 +26,7 @@ Rules:
 - Characters must be ORIGINAL. Never use real game characters, mascots, brands or real people.
 - Every visual must be achievable with a few 3D characters, a simple environment and basic actions
   (idle, walk, run, wave, talk, jump, point, dance, sit, look-around; people can also nod, shake-head,
-  fold-arms, crouch, sneak, push, pick-up, throw, give, eat, phone, plant, harvest, fix, get-up, shoot; an eagle can also fly and flap).
+  fold-arms, crouch, sneak, push, pick-up, throw, give, eat, phone, plant, harvest, fix, get-up, shoot; an eagle can also fly, flap and screech).
 - Give each character 1–3 actions per scene, in the order they happen; about one per 2–3 seconds
   (e.g. walk, look-around, talk). They follow the narration: who speaks or explains ends with talk. They share the
   scene's time, so a 3 s scene has room for one or two. get-up starts lying down, so it can only come first.
@@ -43,7 +43,7 @@ Rules:
 - Connect the scenes: each one follows from what happened before, with one goal or question running through the video.
   To go somewhere else, end the scene with { "do": "walk", "to": "right" }: the character leaves and walks into the next
   scene from the other side by itself. Stay in one setting for at least two scenes unless the story moves, and give the
-  characters a reason to move. Weather, a fire, a rainbow, a volcano or a tornado last as long as the place stays the same.
+  characters a reason to move. Weather, a fire, a rainbow, a volcano or a tornado last as long as the place stays the same. So does the giant-sun: use it in at most one place per video.
 - Show what the narration is about with effects from the list below, 0–${MAX_EFFECTS} per scene and in most scenes at least one.
   Each starts "at" the word that names it, so the viewer sees it when they hear it. Introduce an object before a
   light-beam, arrow or sparkles that belong to it. Weather, light and fire set the mood: use them when the story

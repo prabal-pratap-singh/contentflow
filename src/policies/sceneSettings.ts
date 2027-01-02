@@ -14,6 +14,7 @@ export const SCENE_SETTINGS = {
   sky: 'standing on a big cloud high in the sky, clouds drifting past, wind streaks; flying, weather, air, height',
   desert: 'sand dunes, cacti and rocks under strong sun; heat, dry places, survival',
   snow: 'snowy ground and pine trees with falling snow; winter, cold, polar animals',
+  cliff: 'rock ledge high above a misty valley with mountains far away; being alone, freedom, courage, lookout, birds of prey, dramatic moments',
   cave: 'old mine in a cave with glowing crystals, rails with a cart, lanterns and a treasure chest; mystery, underground, mining, hidden things',
   farm: 'farm with a red barn, windmill, silo, well and rows of corn, wheat and pumpkins; farm animals, growing food, country life',
   'city-street': 'town pavement with cars driving past, colourful shops and houses, street lamps; city life, traffic, errands, meeting people',

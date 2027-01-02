@@ -25,6 +25,7 @@ export const EFFECTS = {
   tornado: 'a tornado whirls across the land and the sky turns dark (outdoors only)',
   aurora: 'northern lights wave over the sky; for scenes at night (outdoors only)',
   'sun-rays': 'beams of sunlight with floating dust fall in from above: morning, hope, calm, a holy or quiet place',
+  'giant-sun': 'a huge glowing sun fills the sky behind the characters, which turns purple and orange, for the whole scene: epic, hope, a big decision, an ending. Needs timeOfDay sunset and an open place; most dramatic on the cliff',
   portal: 'a round door of swirling blue light opens: magic, time travel, another world',
   electricity: 'electric arcs jump around a character or the object that is there: energy, a shock, a machine',
   'smoke-puff': 'poof: a cloud of white smoke and stars around a character or object: magic, a surprise, something changes',
@@ -59,11 +60,12 @@ const ROOFED: SceneSetting[] = ['underwater', 'cave', ...ROOMS, 'space', 'spaces
 export const NOT_IN: Partial<Record<EffectName, SceneSetting[]>> = {
   rain: ROOFED, snow: ROOFED, lightning: ROOFED, leaves: ROOFED, 'shooting-star': ROOFED,
   fire: ROOFED.filter((s) => s !== 'cave'), fog: ROOMS, fireflies: ['underwater'],
-  explosion: ROOFED, fireworks: ROOFED, meteor: ROOFED, tornado: ROOFED, aurora: ROOFED, volcano: [...ROOFED, 'city-street'],
+  explosion: ROOFED, fireworks: ROOFED, meteor: [...ROOFED, 'cliff'], tornado: [...ROOFED, 'cliff'], aurora: ROOFED, volcano: [...ROOFED, 'city-street', 'cliff'],
+  'giant-sun': [...ROOFED, 'forest', 'city-street', 'farm', 'alien-planet'],
   earthquake: ['underwater', 'space', 'spaceship'], splash: ['underwater', 'space'], 'sun-rays': ['space'],
 };
 /** Once they're there they stay while the place doesn't change (continuity.ts). */
-export const LASTING: EffectName[] = ['rain', 'rainbow', 'snow', 'leaves', 'fog', 'fire', 'fireflies', 'volcano', 'tornado', 'aurora', 'sun-rays', 'portal'];
+export const LASTING: EffectName[] = ['rain', 'rainbow', 'snow', 'leaves', 'fog', 'fire', 'fireflies', 'volcano', 'tornado', 'aurora', 'sun-rays', 'giant-sun', 'portal'];
 /** Something has to be seen for this long, or it's over before the viewer has noticed it. */
 export const MIN_EFFECT_SECONDS = 1.5;
 /** These take longer: confetti is still on its way up after 1.5 s. They rather start a bit before their word. */
@@ -132,5 +134,6 @@ function effectProblem(scene: Omit<Scene, 'effects'>, e: SceneEffect, words: Spo
   if (e.effect === 'picture' && !e.show && !e.label) return `${where} needs "show" or "label"`;
   if (e.label && e.label.length > MAX_LABEL) return `${where}: label "${e.label}" is longer than ${MAX_LABEL} characters`;
   if (scene.setting && NOT_IN[e.effect]?.includes(scene.setting)) return `${where}: there can't be ${e.effect} in the setting ${scene.setting}`;
+  if (e.effect === 'giant-sun' && scene.timeOfDay !== 'sunset') return `${where} needs "timeOfDay": "sunset"`;
   return undefined;
 }

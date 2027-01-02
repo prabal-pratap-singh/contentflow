@@ -12,6 +12,7 @@
  * Output: data/smoke/<timestamp>/  (contact.png, report.md, report.json, one folder per case)
  * Run it after every change to the Blender scripts.
  */
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { config } from '../config.js';
@@ -258,6 +259,31 @@ const WITH_EFFECTS: Case[] = [
   },
 ];
 
+/** The ledge has to be under everybody's feet: narrow for one who stays, wide for who walks or comes in. The giant sun also hangs behind other places. */
+const SUN: TimedEffect[] = [{ effect: 'giant-sun', start: 0 }];
+const WITH_CLIFF: Case[] = [
+  ...(['cartoon', 'roblox', 'minecraft'] as const).map((style): Case => ({
+    name: `cliff-eagle-${style}`, style, setting: 'cliff', timeOfDay: 'sunset', cast: ['eagle'],
+    story: { seconds: 6, fps: 12, actions: [['idle', style === 'cartoon' ? 'look-around' : 'screech', 'flap']], shots: [{ view: 'wide', move: 'push-in' }], effects: SUN },
+  })),
+  {
+    name: 'cliff-arrive', style: 'cartoon', setting: 'cliff', timeOfDay: 'day', cast: PAIR,
+    story: { seconds: 7, fps: 12, actions: [['walk', 'talk'], ['idle']], targets: [['B', 'B']], enter: ['left', 'here'], shots: [{ view: 'wide' }, { view: 'medium', on: 'A' }] },
+  },
+  {
+    name: 'cliff-night', style: 'minecraft', setting: 'cliff', timeOfDay: 'night', cast: ['person'],
+    story: { seconds: 5, fps: 12, actions: [['look-around', 'sit']], shots: [{ view: 'wide' }], effects: [{ effect: 'shooting-star', start: 1 }] },
+  },
+  {
+    name: 'cliff-camp', style: 'roblox', setting: 'cliff', timeOfDay: 'sunset', cast: PAIR,
+    story: { seconds: 5, fps: 12, actions: [['talk'], ['idle']], shots: [{ view: 'wide', move: 'orbit' }], effects: [{ effect: 'fire', start: 0 }, { effect: 'fog', start: 1 }] },
+  },
+  ...(['desert', 'beach', 'ocean', 'meadow', 'snow', 'sky', 'lake', 'park', 'riverbank'] as const).map((setting, i): Case => ({
+    name: `giant-sun-${setting}`, style: (['cartoon', 'roblox', 'minecraft'] as const)[i % 3], setting, timeOfDay: 'sunset', cast: PAIR,
+    story: { seconds: 2, fps: 12, actions: [['idle'], ['idle']], shots: [{ view: 'wide' }], effects: SUN },
+  })),
+];
+
 /** Every set by day in one style, with a person and an animal (sea animals underwater). */
 function setsIn(style: VideoStyle): Case[] {
   return SETTING_NAMES.map((setting) => ({
@@ -276,6 +302,7 @@ function allCases(): Case[] {
     ...WITH_BOW,
     ...WITH_GIANTS,
     ...WITH_FACES,
+    ...WITH_CLIFF,
     { name: 'meadow-sunset', style: 'cartoon', setting: 'meadow', timeOfDay: 'sunset', cast: ['bird', 'bug'] },
     { name: 'forest-night', style: 'cartoon', setting: 'forest', timeOfDay: 'night', cast: ['snake', 'bird'] },
     { name: 'roblox-meadow', style: 'roblox', setting: 'meadow', timeOfDay: 'day', cast: PAIR },
@@ -335,7 +362,8 @@ async function buildCharacters(cases: Case[], dir: string) {
   for (const key of new Set(cases.flatMap((c) => c.cast.map((b) => `${c.style}-${b}`)))) {
     const own = Object.entries(FROM_LIBRARY).find(([name]) => key.endsWith(`-${name}`));
     if (own) {
-      models.set(key, resolve(config.modelsDir, own[1].file));
+      const ofStyle = resolve(config.modelsDir, `${key}.glb`.replace('-', '/')); // roblox/eagle.glb
+      models.set(key, existsSync(ofStyle) ? ofStyle : resolve(config.modelsDir, own[1].file));
       continue;
     }
     const body = BODY_NAMES.find((b) => key.endsWith(`-${b}`))!;

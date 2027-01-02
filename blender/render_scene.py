@@ -28,6 +28,15 @@ random.seed(spec["sceneId"])
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
+# modules live next to this script; Blender doesn't add the script's folder to the path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import giantsun  # noqa: E402
+
+giant_sun = giantsun.wanted(spec)
+if giant_sun:
+    spec["timeOfDay"] = "sunset"
+on_cliff = spec.get("setting") == "cliff"
+
 ROOMS = ("indoor-room", "kitchen", "bedroom", "office", "spaceship")
 
 # ---- render settings -------------------------------------------------------
@@ -62,12 +71,16 @@ if spec.get("setting") in (*ROOMS, "cave", "space", "underwater"):
     scene.view_settings.exposure = 0.7
 else:
     scene.view_settings.exposure = {"day": 0.15, "sunset": 0.4, "night": 2.2}.get(spec.get("timeOfDay"), 0.15)
+if giant_sun:
+    scene.view_settings.look = "None"
+    scene.view_settings.view_transform = giantsun.VIEW
+    scene.view_settings.exposure = giantsun.EXPOSURE
 
 # EEVEE quality. Samples are the main cost per frame; these keep a 45 s video within RENDER_BUDGET_MINUTES
 # (measure with `npm run blender:smoke -- --timing`). 20 are within about 1% of a picture with 200; going to
 # 32 costs 20 more minutes for next to nothing, and so does a denoiser for 5. Don't drop a light's shadow to
 # save time: without the ceiling light's, the actors seem to float.
-OUTDOORS = {"meadow", "forest", "riverbank", "lake", "park", "ocean", "beach", "desert", "snow", "sky", "space", "alien-planet", "farm", "cave"}
+OUTDOORS = {"meadow", "forest", "riverbank", "lake", "park", "ocean", "beach", "desert", "snow", "sky", "space", "alien-planet", "farm", "cave", "cliff"}
 in_room = spec.get("setting") in ROOMS
 eevee = scene.eevee
 eevee.taa_render_samples = int(spec.get("samples", 20 if in_room or spec.get("setting") in OUTDOORS else 32))
@@ -83,10 +96,9 @@ if hasattr(eevee, "volumetric_tile_size"):
     eevee.volumetric_tile_size = "8"
 
 # ---- world + set -----------------------------------------------------------
-# sets.py lives next to this script; Blender doesn't add the script's folder to the path.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import acting  # noqa: E402
 import archery  # noqa: E402
+import cliff  # noqa: E402
 import effects  # noqa: E402
 import faces  # noqa: E402
 import fxkit  # noqa: E402
@@ -104,7 +116,12 @@ setting = sets.build(
     frames=frames,
     fps=fps,
     seed=spec.get("place") or spec["sceneId"],
+    giant_sun=giant_sun,
 )
+if giant_sun:
+    giantsun.rise(scene, sets._style, frames, 0.085 if on_cliff else giantsun.HIGH)
+if on_cliff:  # further away and almost level, so the rock and the depth below it can be seen
+    shots.AIM, shots.MIN_DISTANCE, shots.MAX_DISTANCE, shots.UP = Vector((0, 1, 0.3)), 6.2 if len(spec["actors"]) == 1 else 7.2, 13.0, 0.1
 print("set", setting)
 set_parts = [o for o in scene.objects if o.parent is None]
 
@@ -254,6 +271,7 @@ CLIP_NAMES = {
     "eat": ("eating", "eat", "peck"),
     "fly": ("fly", "flap"),
     "flap": ("flap", "fly"),
+    "screech": ("screech", "flap"),
 }
 
 
@@ -678,6 +696,31 @@ for act in on_stage.values():
     act.perform(acts, homes, wide_by, edge)
 for act in on_stage.values():
     act.plant()
+
+
+def footprint(actors, reach=0.07):
+    """(least x, most x, least y, most y) of where they touch the ground or come near it, over the whole scene."""
+    found = []
+    for f in samples(1, frames, min(60, max(8, frames // 6))):
+        scene.frame_set(f)
+        deps = bpy.context.evaluated_depsgraph_get()
+        for o in (o for act in actors for o in act.objects if o.type == "MESH"):
+            e = o.evaluated_get(deps)
+            co = np.empty(len(e.data.vertices) * 3, np.float32)
+            e.data.vertices.foreach_get("co", co)
+            at = np.c_[co.reshape(-1, 3), np.ones(len(co) // 3)] @ np.array(e.matrix_world).T
+            low = at[at[:, 2] < reach]
+            if len(low):
+                found.append((*low[:, :2].min(0), *low[:, :2].max(0)))
+    scene.frame_set(1)
+    if not found:
+        return -0.4, 0.4, 0.7, 1.3
+    a = np.array(found)
+    return a[:, 0].min(), a[:, 2].max(), a[:, 1].min(), a[:, 3].max()
+
+
+if on_cliff:
+    cliff.rock(footprint(acts.values()), len(acts), [e["effect"] for e in happenings])
 
 
 def in_picture(actors, first, last):

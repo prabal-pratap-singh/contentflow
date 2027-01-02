@@ -719,5 +719,6 @@ MAKERS = {
     "sound-waves": sound_waves, "shower": shower,
 }
 # where they can't be: there is a roof, or water
-NOT_IN = {**{name: weather.ROOFED for name in ("explosion", "fireworks", "meteor", "tornado", "aurora")},
-          "volcano": (*weather.ROOFED, "city-street"), "earthquake": ("underwater", "space", "spaceship"), "splash": ("underwater", "space"), "sun-rays": ("space",)}
+NOT_IN = {**{name: weather.ROOFED for name in ("explosion", "fireworks", "aurora")},
+          **{name: (*weather.ROOFED, "cliff") for name in ("meteor", "tornado")},
+          "volcano": (*weather.ROOFED, "city-street", "cliff"), "earthquake": ("underwater", "space", "spaceship"), "splash": ("underwater", "space"), "sun-rays": ("space",)}

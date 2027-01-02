@@ -113,7 +113,7 @@ blender/       make_character.py (procedural rigged people and animals), render_
 - **Effects.** A scene can have up to 3 `effects`, each starting on a word: weather (rain, snow, lightning, leaves, fog),
   fire, fireflies, a shooting star, bubbles, confetti, a rainbow, a light-beam, sparkles, an arrow, a question-mark, an
   object or a picture; big events (explosion, fireworks, volcano, meteor, earthquake, tornado); light and magic (aurora,
-  sun-rays, portal, electricity, smoke-puff); and splash, sound-waves or a shower of any object. Their names and what the script-writer reads are in `src/policies/effects.ts`; how they're built
+  sun-rays, giant-sun, portal, electricity, smoke-puff); and splash, sound-waves or a shower of any object. Their names and what the script-writer reads are in `src/policies/effects.ts`; how they're built
   in `blender/effects.py`, `weather.py` and `events.py`, the 25 objects in `objects.py`, and the tools for glows, glass and particles
   in `fxkit.py`. Weather also changes the light of the whole set. A close-up in which an effect would be out of view
   becomes a wide shot. When a script asks for an effect that doesn't exist, the model gets one chance to correct it; after
@@ -132,6 +132,11 @@ blender/       make_character.py (procedural rigged people and animals), render_
   and the arrow always lands in the ground beside a character, never in one. People with fingers get the full movement,
   blocky ones and robots a simpler one; animals can't shoot (`blender/archery.py`; the props and the eagle are built by
   `blender/build_bow.py` and `blender/build_eagle.py`).
+- **Cliff and giant sun.** They're independent. `cliff` is a place for any time of day; its rock is built after everybody has
+  moved, so the ledge is under their feet: narrow for one character who stays, wide for groups and for who walks
+  (`blender/cliff.py`). `giant-sun` is an effect for open places at sunset (not the forest, city, farm, alien planet, or under
+  a roof); it also changes the sky and the light, and stays while the place does (`blender/giantsun.py`). Both look different in every
+  style. The blocky eagles come from `blender/build_blocky_eagle.py`.
 - **Steps and hands.** Whoever walks or runs moves exactly as fast as their steps take them, so feet don't slide; with
   little room the steps get slower and smaller (`blender/gait.py`, `Act.set_out` in `render_scene.py`). Fingers move in
   every movement, and point or hold something when the story says so (`blender/motions.py`).

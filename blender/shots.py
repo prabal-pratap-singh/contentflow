@@ -19,6 +19,7 @@ ORBIT = math.radians(20)
 PAN = 0.25
 # Aiming below the actors' middle lifts them in the frame, clear of the captions.
 AIM = Vector((0, 1, 0.8))
+UP = 0.6  # how far the camera is above what it aims at in a wide shot
 
 SHORTEST = 1.3  # seconds
 NEAR = {"medium": 55, "close-up": 75}  # lenses for the nearer views: longer ones don't distort faces
@@ -60,7 +61,7 @@ def wide(points, move, room=1.0):
         yaws=(-ORBIT, 0.0, ORBIT) if move == "orbit" else (0.0,),
         shifts=(-PAN, PAN) if move in ("pan-left", "pan-right") else (0.0,),
     )
-    return dict(aim=AIM, distance=distance * room, lens=LENS, up=0.6, yaw=0.0, push=1.35, orbit=ORBIT, pan=PAN)
+    return dict(aim=AIM, distance=distance * room, lens=LENS, up=UP, yaw=0.0, push=1.35, orbit=ORBIT, pan=PAN)
 
 
 def near(view, subject, blocked):
